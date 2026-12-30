@@ -26,13 +26,20 @@ export const CSC = {
 export const ROUTING = {
   brouterUrl: 'https://brouter.de/brouter',
   profile: 'trekking',
-  seedUrl: 'seed/minatomirai.json',
+  seedUrl: 'seed/nagoya.json',
+} as const;
+
+/** Default start: 名古屋市瑞穂区田辺通四丁目17番地付近（国土地理院 住所検索の座標） */
+export const DEFAULT_START = {
+  lon: 136.947083,
+  lat: 35.12455,
+  label: '名古屋市瑞穂区田辺通四丁目17付近',
 } as const;
 
 export const MAP = {
   styleUrl: 'https://tiles.openfreemap.org/styles/liberty',
-  initialCenter: [139.639, 35.4485] as [number, number],
-  initialZoom: 14.0,
+  initialCenter: [DEFAULT_START.lon, DEFAULT_START.lat] as [number, number],
+  initialZoom: 14.6,
   rideZoom: 16.2,
   ridePitch: 58,
   lookAheadM: 45,

@@ -22,7 +22,7 @@ Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Blu
 
 ## 操作
 
-1. 地図をクリックして始点 → 終点を指定（または「サンプルコース」＝横浜みなとみらい〜山下公園 2.5km）
+1. 始点は名古屋市瑞穂区田辺通四丁目17番地付近がデフォルト。地図をクリックすると終点を指定（ルート表示後のクリックで始点から変更）。「サンプルコース」は田辺通四丁目〜熱田神宮 5.18km
 2. プレビューの「このコースを走る」を押す
 3. 走行:
    - 「CAD70を接続」で Web Bluetooth のデバイス選択 → iGPSPORT CAD70 を選ぶ
@@ -59,7 +59,7 @@ Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Blu
 
 - 地図: MapLibre GL JS + OpenFreeMap（`https://tiles.openfreemap.org/styles/liberty`、3D 建物レイヤを含む）。© OpenFreeMap, © OpenMapTiles, Data from OpenStreetMap contributors
 - ルート生成: BRouter 公開サーバー `https://brouter.de/brouter`（profile=trekking）。コミュニティ運営・無保証のため、失敗時は直線の簡易コースにフォールバック
-- `public/seed/minatomirai.json`: 上記 BRouter で生成した固定シード（桜木町駅前〜山下公園）
+- `public/seed/nagoya.json`: 上記 BRouter で生成した固定シード（田辺通四丁目〜熱田神宮 5.18km）。デフォルト始点は国土地理院住所検索の「愛知県名古屋市瑞穂区田辺通四丁目17番地」座標（136.947083, 35.12455）
 - 地図タイル・ルート API は無料・API キー不要。公開アプリ化する場合は各サービスの利用規約と帰属表示を確認する
 
 ## 既知の制限（骨格段階）

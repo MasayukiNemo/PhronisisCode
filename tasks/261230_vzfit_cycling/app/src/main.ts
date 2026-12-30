@@ -1,5 +1,5 @@
 import './style.css';
-import { MAP, MODEL } from './config';
+import { DEFAULT_START, MAP, MODEL } from './config';
 import { RideEngine } from './engine';
 import { MapView } from './map';
 import { createProfile, type ProfileHandle } from './profile';
@@ -60,8 +60,11 @@ const SOURCE_LABEL: SourceLabel = {
   fallback: '簡易（直線）',
 };
 
+const DEFAULT_START_POINT: LonLat = { lon: DEFAULT_START.lon, lat: DEFAULT_START.lat };
+const DEFAULT_HINT = '終点をクリック（始点: 田辺通四丁目17付近）';
+
 let screen: Screen = 'setup';
-let start: LonLat | null = null;
+let start: LonLat | null = { ...DEFAULT_START_POINT };
 let end: LonLat | null = null;
 let route: RouteData | null = null;
 let routeWarning: string | null = null;
@@ -171,14 +174,14 @@ async function loadSeed(): Promise<void> {
 
 function clearSelection(): void {
   routeSeq++;
-  start = null;
+  start = { ...DEFAULT_START_POINT };
   end = null;
   route = null;
   routeWarning = null;
   mapView.clearRoute();
-  mapView.setMarkers(null, null);
+  mapView.setMarkers(start, null);
   els.preview.classList.add('hidden');
-  els.setupHint.textContent = '始点をクリック';
+  els.setupHint.textContent = DEFAULT_HINT;
 }
 
 function disposeDemoSource(): void {
@@ -340,4 +343,6 @@ els.btnBack.addEventListener('click', () => {
 });
 
 renderModelInfo();
+mapView.setMarkers(start, null);
+els.setupHint.textContent = DEFAULT_HINT;
 requestAnimationFrame(frame);
