@@ -26,7 +26,6 @@ export const CSC = {
 export const ROUTING = {
   brouterUrl: 'https://brouter.de/brouter',
   profile: 'trekking',
-  seedUrl: 'seed/nagoya.json',
 } as const;
 
 /** Default start: 名古屋市瑞穂区田辺通四丁目17番地付近。

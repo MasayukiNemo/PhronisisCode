@@ -6,7 +6,7 @@ export interface TrackPoint {
   ele: number;
 }
 
-export type RouteSource = 'brouter' | 'seed' | 'fallback';
+export type RouteSource = 'brouter' | 'seed' | 'scenario' | 'fallback';
 
 export interface RouteData {
   name: string;

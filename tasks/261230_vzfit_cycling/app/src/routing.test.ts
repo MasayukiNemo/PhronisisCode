@@ -110,4 +110,46 @@ describe('routeBetween start U-turn auto adjustment', () => {
     expect(result.error).toContain('近すぎます');
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('falls back to the straight course after the 20 s timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          (_input: unknown, init?: RequestInit) =>
+            new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () =>
+                reject(init.signal?.reason ?? new DOMException('aborted', 'AbortError')),
+              );
+            }),
+        ),
+      );
+      const pending = routeBetween(START, END);
+      await vi.advanceTimersByTimeAsync(20000);
+      const result = await pending;
+      expect(result.route?.source).toBe('fallback');
+      expect(result.warning).toContain('タイムアウト');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('propagates a caller abort instead of falling back', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_input: unknown, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () =>
+              reject(init.signal?.reason ?? new DOMException('aborted', 'AbortError')),
+            );
+          }),
+      ),
+    );
+    const controller = new AbortController();
+    const pending = routeBetween(START, END, controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
 });

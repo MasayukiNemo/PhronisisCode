@@ -21,7 +21,7 @@
             <button id="pick-end" type="button" data-pick="end" class="active">終点</button>
           </div>
           <div class="row">
-            <button id="btn-seed" type="button">サンプルコース</button>
+            <button id="btn-seed" type="button">シナリオ</button>
             <button id="btn-clear" type="button" class="ghost">クリア</button>
           </div>
           <div class="row">
@@ -42,6 +42,17 @@
             </div>
             <div id="history-list" class="history-list"></div>
           </div>
+        </div>
+
+        <div id="scenario-panel" class="panel scenario-panel hidden">
+          <div class="scenario-head">
+            <h3>シナリオコース</h3>
+            <button id="btn-scenario-close" type="button" class="ghost mini">閉じる</button>
+          </div>
+          <p class="tiny">
+            距離別の固定コース（始点・経由地・終点で生成済み）。選ぶとルートを読み込む。
+          </p>
+          <div id="scenario-list" class="scenario-list"></div>
         </div>
 
         <div id="ble-guide" class="panel ble-guide hidden">

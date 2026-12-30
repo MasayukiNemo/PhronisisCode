@@ -1,4 +1,5 @@
 import './style.css';
+import { setWorkerUrl } from 'maplibre-gl';
 import { CAM_LIMITS, DEFAULT_START, MAP, MODEL } from './config';
 import { RideEngine } from './engine';
 import {
@@ -12,14 +13,19 @@ import {
 import { MapView } from './map';
 import { MiniMap, type MiniMapSize } from './minimap';
 import { createProfile, type ProfileHandle } from './profile';
-import { loadSeedRoute, routeBetween } from './routing';
+import { loadStaticRoute, routeBetween } from './routing';
+import { SCENARIOS, scenarioViaText, type ScenarioDef } from './scenarios';
 import { sampleAt, type LonLat, type RouteData } from './route';
+import { ScreenWakeLock } from './wakelock';
 import { BleCadenceSensor, type SensorState } from './ble';
 import {
   connectedGamepads,
   KeyboardCadenceSource,
   pressedButtonIndices,
 } from './sensors';
+
+// Serve the vendored worker from public/ so production builds with base './' can find it.
+setWorkerUrl(new URL('maplibre-gl-worker.mjs', document.baseURI).toString());
 
 function $<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -45,6 +51,9 @@ const els = {
   btnBleStop: $<HTMLButtonElement>('btn-ble-stop'),
   bleGuide: $('ble-guide'),
   bleWait: $('ble-wait'),
+  scenarioPanel: $('scenario-panel'),
+  scenarioList: $('scenario-list'),
+  btnScenarioClose: $<HTMLButtonElement>('btn-scenario-close'),
   bleStatus: $('ble-status'),
   historyList: $('history-list'),
   btnHistoryClear: $<HTMLButtonElement>('btn-history-clear'),
@@ -98,6 +107,7 @@ type SourceLabel = Record<RouteData['source'], string>;
 const SOURCE_LABEL: SourceLabel = {
   brouter: 'BRouter',
   seed: 'サンプル',
+  scenario: 'シナリオ',
   fallback: '簡易（直線）',
 };
 
@@ -358,6 +368,7 @@ function readCamInputs(): void {
 const mapView = new MapView($('map'));
 const minimap = new MiniMap($('minimap'), $('minimap-map'));
 const sensor = new BleCadenceSensor();
+const wakeLock = new ScreenWakeLock();
 const pickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-pick]'));
 
 function updatePickButtons(): void {
@@ -450,6 +461,7 @@ function loadHistoryEntry(entry: HistoryEntry): void {
     return;
   }
   routeWarning = null;
+  els.scenarioPanel.classList.add('hidden');
   start = { lon: entry.start.lon, lat: entry.start.lat };
   end = { lon: entry.end.lon, lat: entry.end.lat };
   pickMode = 'end';
@@ -585,12 +597,40 @@ async function buildRouteFromSelection(): Promise<void> {
   }
 }
 
-async function loadSeed(): Promise<void> {
+function renderScenarioList(): void {
+  els.scenarioList.innerHTML = '';
+  for (const def of SCENARIOS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'scenario-item';
+    btn.dataset.scenario = def.id;
+    const km = document.createElement('span');
+    km.className = 'scenario-km';
+    km.textContent = `${def.km}km`;
+    const body = document.createElement('span');
+    const title = document.createElement('span');
+    title.className = 'scenario-title';
+    title.textContent = def.title;
+    const desc = document.createElement('span');
+    desc.className = 'scenario-desc';
+    desc.textContent = `${scenarioViaText(def)} ／ ${def.description}`;
+    body.append(title, desc);
+    btn.append(km, body);
+    btn.addEventListener('click', () => {
+      void loadScenario(def);
+    });
+    els.scenarioList.appendChild(btn);
+  }
+}
+
+async function loadScenario(def: ScenarioDef): Promise<void> {
   const seq = ++routeSeq;
   const controller = beginRouteRequest();
-  els.setupHint.textContent = 'サンプルコースを読み込み中...';
+  els.scenarioPanel.classList.add('hidden');
+  els.setupHint.textContent = `シナリオ「${def.title}」を読み込み中...`;
+  els.preview.classList.add('hidden');
   try {
-    const r = await loadSeedRoute(controller.signal);
+    const r = await loadStaticRoute(def.file, 'scenario', controller.signal);
     if (seq !== routeSeq) return;
     route = r;
     routeWarning = null;
@@ -602,10 +642,10 @@ async function loadSeed(): Promise<void> {
     recordHistory();
     pickMode = 'end';
     updatePickButtons();
-    els.setupHint.textContent = 'サンプルコース読込完了（地図クリックで終点変更／「始点」で始点変更）';
+    els.setupHint.textContent = `シナリオ「${def.km}km ${def.title}」読込完了（地図クリックで終点変更／「始点」で始点変更）`;
   } catch (e) {
     if (seq !== routeSeq || isAbortError(e)) return;
-    els.setupHint.textContent = e instanceof Error ? e.message : 'サンプルコース読込失敗';
+    els.setupHint.textContent = e instanceof Error ? e.message : 'シナリオを読み込めません';
   }
 }
 
@@ -620,6 +660,7 @@ function clearSelection(): void {
   mapView.clearRoute();
   mapView.setMarkers(start, null);
   els.preview.classList.add('hidden');
+  els.scenarioPanel.classList.add('hidden');
   pickMode = 'end';
   updatePickButtons();
   els.setupHint.textContent = DEFAULT_HINT;
@@ -642,6 +683,7 @@ function startRide(): void {
   els.ride.classList.remove('hidden');
   els.modelInfo.classList.add('hidden');
   els.camPanel.classList.add('hidden');
+  els.scenarioPanel.classList.add('hidden');
   syncCamInputs();
   renderPresetRows();
   els.demoHint.classList.remove('hidden');
@@ -651,6 +693,7 @@ function startRide(): void {
   syncBlePanels();
 
   mapView.enterRide(route);
+  void wakeLock.enable();
   minimap.setRoute(route);
   syncMiniVisibility();
   // Start from a flatter, wider camera and glide into the ride view instead of cutting.
@@ -711,6 +754,7 @@ function updateHudNow(): void {
 function finishRide(): void {
   if (!engine || !route || screen !== 'ride') return;
   screen = 'result';
+  void wakeLock.disable();
   updateHudNow();
   disposeDemoSource();
   els.resDist.textContent = (route.total / 1000).toFixed(2);
@@ -728,6 +772,7 @@ function finishRide(): void {
 
 function backToSetup(): void {
   screen = 'setup';
+  void wakeLock.disable();
   rideBleNotice = null;
   disposeDemoSource();
   els.ride.classList.add('hidden');
@@ -892,7 +937,11 @@ els.btnRideBle.addEventListener('click', () => {
 });
 
 els.btnSeed.addEventListener('click', () => {
-  void loadSeed();
+  els.scenarioPanel.classList.remove('hidden');
+});
+
+els.btnScenarioClose.addEventListener('click', () => {
+  els.scenarioPanel.classList.add('hidden');
 });
 
 els.btnClear.addEventListener('click', () => {
@@ -1089,6 +1138,7 @@ syncCamInputs();
 renderPresetRows();
 syncMiniControls();
 updatePickButtons();
+renderScenarioList();
 renderHistory();
 applyBuilding();
 mapView.setMarkers(start, null);

@@ -211,13 +211,17 @@ interface SeedFeature {
   geometry?: { coordinates?: unknown };
 }
 
-export async function loadSeedRoute(signal?: AbortSignal): Promise<RouteData> {
+export async function loadStaticRoute(
+  url: string,
+  source: 'scenario' | 'seed',
+  signal?: AbortSignal,
+): Promise<RouteData> {
   let json: SeedFeature & { features?: SeedFeature[] };
   try {
     json = await fetchJsonWithTimeout(
-      ROUTING.seedUrl,
+      url,
       async (res) => {
-        if (!res.ok) throw new RoutingError(`サンプルコースを読み込めません (${res.status})`);
+        if (!res.ok) throw new RoutingError(`コースを読み込めません (${res.status})`);
         return (await res.json()) as SeedFeature & { features?: SeedFeature[] };
       },
       signal,
@@ -226,13 +230,13 @@ export async function loadSeedRoute(signal?: AbortSignal): Promise<RouteData> {
     if (isAbortError(e)) throw e;
     if (e instanceof RoutingError) throw e;
     if (e instanceof DOMException && e.name === 'TimeoutError') {
-      throw new RoutingError('サンプルコースの読み込みがタイムアウトしました');
+      throw new RoutingError('コースの読み込みがタイムアウトしました');
     }
-    throw new RoutingError('サンプルコースを読み込めません');
+    throw new RoutingError('コースを読み込めません');
   }
   const feature: SeedFeature = json.features?.[0] ?? json;
   const points = parseElevation(feature.geometry?.coordinates);
-  const route = buildRoute(points, 'seed', feature.properties?.name ?? 'サンプルコース');
+  const route = buildRoute(points, source, feature.properties?.name ?? 'シナリオコース');
   const ascend = Number(feature.properties?.ascent);
   if (Number.isFinite(ascend)) route.ascent = ascend;
   return route;

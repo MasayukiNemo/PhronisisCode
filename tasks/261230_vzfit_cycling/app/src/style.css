@@ -200,6 +200,68 @@ button.wide {
   font-weight: 700;
 }
 
+.scenario-panel {
+  position: absolute;
+  left: 50%;
+  top: 70px;
+  transform: translateX(-50%);
+  width: min(540px, calc(100vw - 32px));
+  max-height: calc(100vh - 130px);
+  overflow-y: auto;
+  padding: 14px 16px;
+  z-index: 15;
+  background: rgba(8, 14, 28, 0.95);
+}
+
+.scenario-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.scenario-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.scenario-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.scenario-item {
+  display: grid;
+  grid-template-columns: 62px 1fr;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+}
+
+.scenario-km {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.scenario-title {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.scenario-desc {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
 .ble-guide {
   position: absolute;
   left: 50%;
