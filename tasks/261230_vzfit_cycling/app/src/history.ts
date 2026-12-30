@@ -1,0 +1,155 @@
+import { buildRoute, type LonLat, type RouteData, type RouteSource, type TrackPoint } from './route';
+import { haversine } from './route';
+
+export interface HistoryEntry {
+  id: string;
+  savedAt: number;
+  start: LonLat;
+  end: LonLat;
+  name: string;
+  source: RouteSource;
+  ascent: number;
+  points: TrackPoint[];
+}
+
+export interface HistoryInput {
+  route: RouteData;
+  start: LonLat;
+  end: LonLat;
+}
+
+export const MAX_HISTORY = 10;
+const KEY = 'vzfit.history.v1';
+
+function pointClose(a: LonLat, b: LonLat): boolean {
+  return Math.abs(a.lon - b.lon) < 0.0001 && Math.abs(a.lat - b.lat) < 0.0001;
+}
+
+export function toHistoryEntry(input: HistoryInput, now = Date.now()): HistoryEntry {
+  const { route, start, end } = input;
+  return {
+    id: `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    savedAt: now,
+    start: { lon: start.lon, lat: start.lat },
+    end: { lon: end.lon, lat: end.lat },
+    name: route.name,
+    source: route.source,
+    ascent: route.ascent,
+    points: route.points.map((p) => ({
+      lon: Number(p.lon.toFixed(6)),
+      lat: Number(p.lat.toFixed(6)),
+      ele: Number(p.ele.toFixed(2)),
+    })),
+  };
+}
+
+/** Add the route to the front, dedupe by start/end, cap at MAX_HISTORY. */
+export function upsertHistory(
+  list: HistoryEntry[],
+  input: HistoryInput,
+  now = Date.now(),
+): HistoryEntry[] {
+  const entry = toHistoryEntry(input, now);
+  const rest = list.filter(
+    (e) => !(pointClose(e.start, entry.start) && pointClose(e.end, entry.end)),
+  );
+  return [entry, ...rest].slice(0, MAX_HISTORY);
+}
+
+function isNum(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function isLonLat(v: unknown): v is LonLat {
+  return (
+    !!v &&
+    typeof v === 'object' &&
+    isNum((v as LonLat).lon) &&
+    isNum((v as LonLat).lat)
+  );
+}
+
+function isRouteSource(v: unknown): v is RouteSource {
+  return v === 'brouter' || v === 'seed' || v === 'fallback';
+}
+
+export function parseHistory(raw: string | null): HistoryEntry[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out: HistoryEntry[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const e = item as Partial<HistoryEntry>;
+      if (
+        typeof e.id !== 'string' ||
+        !isNum(e.savedAt) ||
+        !isLonLat(e.start) ||
+        !isLonLat(e.end) ||
+        typeof e.name !== 'string' ||
+        !isRouteSource(e.source) ||
+        !isNum(e.ascent) ||
+        !Array.isArray(e.points)
+      ) {
+        continue;
+      }
+      const points: TrackPoint[] = [];
+      for (const rawPoint of e.points) {
+        if (!rawPoint || typeof rawPoint !== 'object') continue;
+        const p = rawPoint as Partial<TrackPoint>;
+        if (!isNum(p.lon) || !isNum(p.lat)) continue;
+        points.push({ lon: p.lon, lat: p.lat, ele: isNum(p.ele) ? p.ele : 0 });
+      }
+      if (points.length < 2) continue;
+      out.push({
+        id: e.id,
+        savedAt: e.savedAt,
+        start: { lon: e.start.lon, lat: e.start.lat },
+        end: { lon: e.end.lon, lat: e.end.lat },
+        name: e.name,
+        source: e.source,
+        ascent: e.ascent,
+        points,
+      });
+    }
+    return out.slice(0, MAX_HISTORY);
+  } catch {
+    return [];
+  }
+}
+
+export function entryToRoute(entry: HistoryEntry): RouteData {
+  const route = buildRoute(entry.points, entry.source, entry.name);
+  route.ascent = entry.ascent;
+  return route;
+}
+
+export function historyDistanceM(entry: HistoryEntry): number {
+  let total = 0;
+  for (let i = 1; i < entry.points.length; i++) {
+    total += haversine(
+      entry.points[i - 1].lon,
+      entry.points[i - 1].lat,
+      entry.points[i].lon,
+      entry.points[i].lat,
+    );
+  }
+  return total;
+}
+
+export function loadHistory(): HistoryEntry[] {
+  try {
+    return parseHistory(localStorage.getItem(KEY));
+  } catch {
+    return [];
+  }
+}
+
+export function saveHistory(list: HistoryEntry[]): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(list));
+  } catch {
+    /* ignore storage errors */
+  }
+}

@@ -185,7 +185,7 @@ export class BleCadenceSensor implements CadenceSource {
       this.setState('error', 'このブラウザはWeb Bluetooth非対応です（Chrome/Edge推奨）');
       return;
     }
-    this.setState('connecting', 'センサーを選択してください...');
+    this.setState('connecting', 'デバイスを選んでください（ペダルを回してCAD70を起こす）');
     try {
       const device = await navigator.bluetooth.requestDevice({
         filters: [{ services: [CSC.service] }],
@@ -203,14 +203,16 @@ export class BleCadenceSensor implements CadenceSource {
       this.lastNotify = 0;
       this.lastRpm = 0;
       await characteristic.startNotifications();
-      this.setState('connected', `接続済み: ${device.name ?? 'センサー'}`);
+      this.setState('connected', `接続済み: ${device.name ?? 'センサー'}（ペダルを回すとケイデンスが入る）`);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       const cancelled = /cancel/i.test(msg);
       this.characteristic = null;
       this.setState(
         cancelled ? 'idle' : 'error',
-        cancelled ? '未接続（選択がキャンセルされました）' : `接続失敗: ${msg}`,
+        cancelled
+          ? '未接続（デバイス選択をキャンセル）'
+          : `接続失敗: ${msg}（ペダルを回して起こす／他機器の接続を切る）`,
       );
     }
   }

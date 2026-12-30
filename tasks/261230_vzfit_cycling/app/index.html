@@ -15,6 +15,11 @@
           <h1>ブラウザサイクリング</h1>
           <p class="sub">地図をクリックして始点 → 終点。自転車ルートを引いて走る。</p>
           <p id="setup-hint" class="hint">終点をクリック（始点: 田辺通四丁目17付近）</p>
+          <div class="pick-row">
+            <span>地図クリックで設定</span>
+            <button id="pick-start" type="button" data-pick="start">始点</button>
+            <button id="pick-end" type="button" data-pick="end" class="active">終点</button>
+          </div>
           <div class="row">
             <button id="btn-seed" type="button">サンプルコース</button>
             <button id="btn-clear" type="button" class="ghost">クリア</button>
@@ -23,8 +28,36 @@
             <button id="btn-connect" type="button">CAD70を接続</button>
             <span id="ble-status" class="status" data-state="idle">未接続</span>
           </div>
-          <p class="tiny">未接続なら ↑ / パッドA を一定リズムでタップ（間隔でケイデンス換算）、長押しで90rpm（デモ走行）</p>
-          <p id="pad-status" class="tiny">ゲームパッド: 未接続（接続後、Aボタンを一度押すと認識。A押下でペダル代わり）</p>
+          <p class="tiny">
+            CAD70はスリープする。「ペダルを回して起こす → デバイスを選ぶ」の順。未接続のデモ走行は ↑ / パッドA
+            を一定リズムでタップ（長押し90rpm）
+          </p>
+          <p id="pad-status" class="tiny">
+            ゲームパッド: 未接続（接続後、Aボタンを一度押すと認識。A押下でペダル代わり）
+          </p>
+          <div class="history">
+            <div class="history-head">
+              <span class="history-title">履歴（始点・終点）</span>
+              <button id="btn-history-clear" type="button" class="ghost mini">全消去</button>
+            </div>
+            <div id="history-list" class="history-list"></div>
+          </div>
+        </div>
+
+        <div id="ble-guide" class="panel ble-guide hidden">
+          <h3>CAD70を接続</h3>
+          <p>CAD70はスリープします。ペダルを回して起こしてからデバイスを選んでくれ。</p>
+          <ol>
+            <li>ペダルを2〜3回回してCAD70を起こす（回している間だけ電波を出します）</li>
+            <li>「デバイスを選ぶ」を押して、一覧から CAD70 を選ぶ</li>
+          </ol>
+          <p class="tiny">
+            見つからないとき: スマホのiGPSPORTアプリ・サイコン・他のタブが接続中なら切る。Windows設定で事前ペアリングしない方が安定する。
+          </p>
+          <div class="row">
+            <button id="btn-ble-scan" type="button" class="primary">デバイスを選ぶ</button>
+            <button id="btn-ble-cancel" type="button" class="ghost">キャンセル</button>
+          </div>
         </div>
 
         <div id="route-preview" class="panel preview hidden">

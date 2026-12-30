@@ -1,6 +1,14 @@
 import './style.css';
 import { DEFAULT_START, MAP, MODEL } from './config';
 import { RideEngine } from './engine';
+import {
+  entryToRoute,
+  historyDistanceM,
+  loadHistory,
+  saveHistory,
+  upsertHistory,
+  type HistoryEntry,
+} from './history';
 import { MapView } from './map';
 import { MiniMap, type MiniMapSize } from './minimap';
 import { createProfile, type ProfileHandle } from './profile';
@@ -33,7 +41,12 @@ const els = {
   btnSeed: $<HTMLButtonElement>('btn-seed'),
   btnClear: $<HTMLButtonElement>('btn-clear'),
   btnConnect: $<HTMLButtonElement>('btn-connect'),
+  btnBleScan: $<HTMLButtonElement>('btn-ble-scan'),
+  btnBleCancel: $<HTMLButtonElement>('btn-ble-cancel'),
+  bleGuide: $('ble-guide'),
   bleStatus: $('ble-status'),
+  historyList: $('history-list'),
+  btnHistoryClear: $<HTMLButtonElement>('btn-history-clear'),
   padStatus: $('pad-status'),
   btnRide: $<HTMLButtonElement>('btn-ride'),
   hudSpeed: $('hud-speed'),
@@ -95,6 +108,8 @@ let end: LonLat | null = null;
 let route: RouteData | null = null;
 let routeWarning: string | null = null;
 let routeSeq = 0;
+let pickMode: 'start' | 'end' = 'end';
+let historyEntries: HistoryEntry[] = loadHistory();
 
 let engine: RideEngine | null = null;
 let demoSource: KeyboardCadenceSource | null = null;
@@ -305,6 +320,98 @@ function readCamInputs(): void {
 const mapView = new MapView($('map'));
 const minimap = new MiniMap($('minimap'), $('minimap-map'));
 const sensor = new BleCadenceSensor();
+const pickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-pick]'));
+
+function updatePickButtons(): void {
+  for (const btn of pickButtons) btn.classList.toggle('active', btn.dataset.pick === pickMode);
+}
+
+function isDefaultStart(): boolean {
+  return (
+    !!start &&
+    Math.abs(start.lon - DEFAULT_START_POINT.lon) < 1e-6 &&
+    Math.abs(start.lat - DEFAULT_START_POINT.lat) < 1e-6
+  );
+}
+
+function setPickMode(mode: 'start' | 'end'): void {
+  pickMode = mode;
+  updatePickButtons();
+  if (mode === 'start') {
+    els.setupHint.textContent = '地図をクリックして始点を指定';
+  } else if (start && end) {
+    els.setupHint.textContent = '地図をクリックして終点を変更（始点は「始点」ボタンで変更）';
+  } else if (start && !end) {
+    els.setupHint.textContent = isDefaultStart() ? DEFAULT_HINT : '終点をクリック';
+  } else {
+    els.setupHint.textContent = '地図をクリックして終点を指定';
+  }
+}
+
+function historyLabel(entry: HistoryEntry): string {
+  const km = (historyDistanceM(entry) / 1000).toFixed(2);
+  const named = entry.name && entry.name !== 'BRouter ルート' ? `${entry.name} ・ ` : '';
+  return `${named}${entry.start.lat.toFixed(4)}, ${entry.start.lon.toFixed(4)} → ${entry.end.lat.toFixed(4)}, ${entry.end.lon.toFixed(4)} ・ ${km}km`;
+}
+
+function renderHistory(): void {
+  els.historyList.innerHTML = '';
+  if (historyEntries.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'tiny';
+    empty.textContent = '履歴はまだない';
+    els.historyList.appendChild(empty);
+    return;
+  }
+  for (const entry of historyEntries) {
+    const row = document.createElement('div');
+    row.className = 'history-item';
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'history-open';
+    open.textContent = historyLabel(entry);
+    open.title = 'この始点・終点のルートを開く';
+    open.addEventListener('click', () => loadHistoryEntry(entry));
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'history-del ghost';
+    del.textContent = '×';
+    del.title = '履歴から削除';
+    del.addEventListener('click', () => {
+      historyEntries = historyEntries.filter((e) => e.id !== entry.id);
+      saveHistory(historyEntries);
+      renderHistory();
+    });
+    row.append(open, del);
+    els.historyList.appendChild(row);
+  }
+}
+
+function recordHistory(): void {
+  if (!route || !start || !end) return;
+  historyEntries = upsertHistory(historyEntries, { route, start, end });
+  saveHistory(historyEntries);
+  renderHistory();
+}
+
+function loadHistoryEntry(entry: HistoryEntry): void {
+  routeSeq++;
+  try {
+    route = entryToRoute(entry);
+  } catch {
+    els.setupHint.textContent = '履歴のルートを読み込めません';
+    return;
+  }
+  routeWarning = null;
+  start = { lon: entry.start.lon, lat: entry.start.lat };
+  end = { lon: entry.end.lon, lat: entry.end.lat };
+  pickMode = 'end';
+  updatePickButtons();
+  mapView.setMarkers(start, end);
+  mapView.drawRoute(route);
+  showPreview(route, null);
+  els.setupHint.textContent = '履歴から読込完了（地図クリックで終点変更／「始点」で始点変更）';
+}
 
 let lastMiniAt = 0;
 
@@ -368,15 +475,19 @@ function showPreview(r: RouteData, warning: string | null): void {
 
 mapView.onClick((p) => {
   if (screen !== 'setup') return;
-  if (!start || (start && end)) {
-    routeSeq++;
+  if (pickMode === 'start') {
     start = p;
-    end = null;
-    route = null;
-    routeWarning = null;
-    mapView.clearRoute();
+    mapView.setMarkers(start, end);
+    if (end) {
+      void buildRouteFromSelection();
+    } else {
+      setPickMode('end');
+    }
+    return;
+  }
+  if (!start) {
+    start = p;
     mapView.setMarkers(start, null);
-    els.preview.classList.add('hidden');
     els.setupHint.textContent = '終点をクリック';
     return;
   }
@@ -400,7 +511,10 @@ async function buildRouteFromSelection(): Promise<void> {
   routeWarning = result.warning ?? null;
   mapView.drawRoute(route);
   showPreview(route, routeWarning);
-  els.setupHint.textContent = 'ルート生成完了（地図をクリックすると始点からやり直し）';
+  recordHistory();
+  pickMode = 'end';
+  updatePickButtons();
+  els.setupHint.textContent = 'ルート生成完了（地図クリックで終点変更／「始点」で始点変更）';
 }
 
 async function loadSeed(): Promise<void> {
@@ -416,7 +530,10 @@ async function loadSeed(): Promise<void> {
     mapView.setMarkers(start, end);
     mapView.drawRoute(r);
     showPreview(r, null);
-    els.setupHint.textContent = 'サンプルコース読込完了（地図をクリックすると始点からやり直し）';
+    recordHistory();
+    pickMode = 'end';
+    updatePickButtons();
+    els.setupHint.textContent = 'サンプルコース読込完了（地図クリックで終点変更／「始点」で始点変更）';
   } catch (e) {
     if (seq !== routeSeq) return;
     els.setupHint.textContent = e instanceof Error ? e.message : 'サンプルコース読込失敗';
@@ -432,6 +549,8 @@ function clearSelection(): void {
   mapView.clearRoute();
   mapView.setMarkers(start, null);
   els.preview.classList.add('hidden');
+  pickMode = 'end';
+  updatePickButtons();
   els.setupHint.textContent = DEFAULT_HINT;
 }
 
@@ -445,7 +564,7 @@ function startRide(): void {
   engine = new RideEngine(route);
   disposeDemoSource();
   usingBle = sensor.connected;
-  if (!usingBle) demoSource = new KeyboardCadenceSource(90);
+  demoSource = new KeyboardCadenceSource(90);
 
   screen = 'ride';
   els.setup.classList.add('hidden');
@@ -455,7 +574,7 @@ function startRide(): void {
   els.camPanel.classList.add('hidden');
   syncCamInputs();
   renderPresetRows();
-  els.demoHint.classList.toggle('hidden', usingBle);
+  els.demoHint.classList.remove('hidden');
   els.rideSource.textContent = usingBle ? 'CAD70 接続中' : 'デモ走行（↑ / パッドA）';
   els.rideSource.dataset.state = usingBle ? 'connected' : 'idle';
 
@@ -568,9 +687,17 @@ function updatePadStatus(): void {
     lastPadText = text;
     els.padStatus.textContent = text;
   }
-  if (screen === 'ride' && !usingBle) {
+  if (screen === 'ride') {
     let hint: string;
-    if (demoSource && demoSource.currentMode === 'hold') {
+    if (usingBle && sensor.connected) {
+      const rpm = Math.round(sensor.read());
+      hint =
+        rpm > 0
+          ? `CAD70 実測: ケイデンス ${rpm} rpm`
+          : 'CAD70 接続済み: ペダルを回すとケイデンスが入ります';
+    } else if (usingBle) {
+      hint = 'CAD70 切断中: ↑ / A のタップでデモ入力可';
+    } else if (demoSource && demoSource.currentMode === 'hold') {
       hint = `長押し入力: ${Math.round(demoSource.currentRpm)}rpm`;
     } else if (demoSource && demoSource.currentMode === 'tap') {
       hint = `タップ入力: ${Math.round(demoSource.currentRpm)}rpm（一定リズムで ↑ / A）`;
@@ -592,7 +719,7 @@ function frame(now: number): void {
     updatePadStatus();
   }
   if (screen === 'ride' && engine && route) {
-    const raw = usingBle ? sensor.read() : (demoSource?.read() ?? 0);
+    const raw = usingBle && sensor.connected ? sensor.read() : (demoSource?.read() ?? 0);
     acc += dt;
     let guard = 0;
     while (acc >= MODEL.stepSec && guard < 8) {
@@ -622,6 +749,7 @@ sensor.onState = (state: SensorState, detail: string) => {
   els.btnConnect.textContent =
     state === 'connected' ? 'CAD70を切断' : state === 'connecting' ? '選択中...' : 'CAD70を接続';
   els.btnConnect.disabled = state === 'connecting';
+  if (state === 'connected') els.bleGuide.classList.add('hidden');
   if (screen === 'ride' && usingBle) {
     if (state === 'connected') {
       els.rideSource.textContent = 'CAD70 接続中';
@@ -642,8 +770,33 @@ els.btnClear.addEventListener('click', () => {
 });
 
 els.btnConnect.addEventListener('click', () => {
-  if (sensor.connected) sensor.disconnect();
-  else void sensor.connect();
+  if (sensor.connected) {
+    sensor.disconnect();
+  } else {
+    els.bleGuide.classList.remove('hidden');
+  }
+});
+
+els.btnBleScan.addEventListener('click', () => {
+  els.bleGuide.classList.add('hidden');
+  void sensor.connect();
+});
+
+els.btnBleCancel.addEventListener('click', () => {
+  els.bleGuide.classList.add('hidden');
+});
+
+for (const btn of pickButtons) {
+  btn.addEventListener('click', () => {
+    const m = btn.dataset.pick;
+    if (m === 'start' || m === 'end') setPickMode(m);
+  });
+}
+
+els.btnHistoryClear.addEventListener('click', () => {
+  historyEntries = [];
+  saveHistory(historyEntries);
+  renderHistory();
 });
 
 els.btnRide.addEventListener('click', () => {
@@ -787,6 +940,8 @@ renderModelInfo();
 syncCamInputs();
 renderPresetRows();
 syncMiniControls();
+updatePickButtons();
+renderHistory();
 applyBuilding();
 mapView.setMarkers(start, null);
 els.setupHint.textContent = DEFAULT_HINT;
