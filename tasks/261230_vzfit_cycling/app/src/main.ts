@@ -14,12 +14,11 @@ import { MiniMap, type MiniMapSize } from './minimap';
 import { createProfile, type ProfileHandle } from './profile';
 import { loadSeedRoute, routeBetween } from './routing';
 import { sampleAt, type LonLat, type RouteData } from './route';
+import { BleCadenceSensor, type SensorState } from './ble';
 import {
-  BleCadenceSensor,
   connectedGamepads,
   KeyboardCadenceSource,
   pressedButtonIndices,
-  type SensorState,
 } from './sensors';
 
 function $<T extends HTMLElement>(id: string): T {
@@ -43,7 +42,9 @@ const els = {
   btnConnect: $<HTMLButtonElement>('btn-connect'),
   btnBleScan: $<HTMLButtonElement>('btn-ble-scan'),
   btnBleCancel: $<HTMLButtonElement>('btn-ble-cancel'),
+  btnBleStop: $<HTMLButtonElement>('btn-ble-stop'),
   bleGuide: $('ble-guide'),
+  bleWait: $('ble-wait'),
   bleStatus: $('ble-status'),
   historyList: $('history-list'),
   btnHistoryClear: $<HTMLButtonElement>('btn-history-clear'),
@@ -696,7 +697,10 @@ function updatePadStatus(): void {
           ? `CAD70 実測: ケイデンス ${rpm} rpm`
           : 'CAD70 接続済み: ペダルを回すとケイデンスが入ります';
     } else if (usingBle) {
-      hint = 'CAD70 切断中: ↑ / A のタップでデモ入力可';
+      hint =
+        sensor.state === 'connecting'
+          ? 'CAD70 再接続待機中: ペダルを回して起こして'
+          : 'CAD70 切断中: ↑ / A のタップでデモ入力可';
     } else if (demoSource && demoSource.currentMode === 'hold') {
       hint = `長押し入力: ${Math.round(demoSource.currentRpm)}rpm`;
     } else if (demoSource && demoSource.currentMode === 'tap') {
@@ -747,15 +751,26 @@ sensor.onState = (state: SensorState, detail: string) => {
   els.bleStatus.textContent = detail;
   els.bleStatus.dataset.state = state;
   els.btnConnect.textContent =
-    state === 'connected' ? 'CAD70を切断' : state === 'connecting' ? '選択中...' : 'CAD70を接続';
+    state === 'connected' ? 'CAD70を切断' : state === 'connecting' ? '待機中...' : 'CAD70を接続';
   els.btnConnect.disabled = state === 'connecting';
-  if (state === 'connected') els.bleGuide.classList.add('hidden');
+  if (state === 'connected') {
+    els.bleGuide.classList.add('hidden');
+    els.bleWait.classList.add('hidden');
+  } else if (state === 'connecting') {
+    els.bleGuide.classList.add('hidden');
+    if (screen === 'setup') els.bleWait.classList.remove('hidden');
+  } else {
+    els.bleWait.classList.add('hidden');
+  }
   if (screen === 'ride' && usingBle) {
     if (state === 'connected') {
       els.rideSource.textContent = 'CAD70 接続中';
       els.rideSource.dataset.state = 'connected';
-    } else if (state !== 'connecting') {
-      els.rideSource.textContent = 'CAD70 切断（惰性で減速）';
+    } else if (state === 'connecting') {
+      els.rideSource.textContent = 'CAD70 再接続待機中...';
+      els.rideSource.dataset.state = 'connecting';
+    } else {
+      els.rideSource.textContent = 'CAD70 切断（↑ / A でデモ入力）';
       els.rideSource.dataset.state = 'disconnected';
     }
   }
@@ -772,9 +787,15 @@ els.btnClear.addEventListener('click', () => {
 els.btnConnect.addEventListener('click', () => {
   if (sensor.connected) {
     sensor.disconnect();
-  } else {
-    els.bleGuide.classList.remove('hidden');
+    return;
   }
+  void (async () => {
+    const mode = await sensor.startWait();
+    if (mode === 'pair') {
+      els.bleWait.classList.add('hidden');
+      els.bleGuide.classList.remove('hidden');
+    }
+  })();
 });
 
 els.btnBleScan.addEventListener('click', () => {
@@ -784,6 +805,11 @@ els.btnBleScan.addEventListener('click', () => {
 
 els.btnBleCancel.addEventListener('click', () => {
   els.bleGuide.classList.add('hidden');
+});
+
+els.btnBleStop.addEventListener('click', () => {
+  sensor.cancelWait();
+  els.bleWait.classList.add('hidden');
 });
 
 for (const btn of pickButtons) {
