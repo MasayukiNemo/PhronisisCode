@@ -40,7 +40,7 @@ export const MAP = {
   styleUrl: 'https://tiles.openfreemap.org/styles/liberty',
   initialCenter: [DEFAULT_START.lon, DEFAULT_START.lat] as [number, number],
   initialZoom: 14.6,
-  rideZoom: 16.2,
-  ridePitch: 58,
-  lookAheadM: 45,
+  rideZoom: 17.4,
+  ridePitch: 76,
+  lookAheadM: 32,
 } as const;

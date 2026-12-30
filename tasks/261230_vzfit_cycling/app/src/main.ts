@@ -5,7 +5,13 @@ import { MapView } from './map';
 import { createProfile, type ProfileHandle } from './profile';
 import { loadSeedRoute, routeBetween } from './routing';
 import { sampleAt, type LonLat, type RouteData } from './route';
-import { BleCadenceSensor, KeyboardCadenceSource, type SensorState } from './sensors';
+import {
+  BleCadenceSensor,
+  connectedGamepads,
+  KeyboardCadenceSource,
+  pressedButtonIndices,
+  type SensorState,
+} from './sensors';
 
 function $<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -280,26 +286,36 @@ function updatePadStatus(): void {
     }
     return;
   }
-  const connected = Array.from(navigator.getGamepads()).filter(
-    (p): p is Gamepad => p !== null,
-  );
+  const connected = connectedGamepads();
+  const pressed = connected.flatMap((p) => pressedButtonIndices(p));
   let text: string;
   if (connected.length === 0) {
-    text = 'ゲームパッド: 未接続（接続後、Aボタンを一度押すと認識。A押下でペダル代わり）';
+    text = 'ゲームパッド: 未接続（接続してページ上でどれかボタンを押すと認識。↑キーでも回せる）';
   } else {
-    const name = connected[0].id.slice(0, 48) || 'ゲームパッド';
-    text = `ゲームパッド: ${name}（A押下でペダル）`;
+    const pad = connected[0];
+    const id = pad.id.slice(0, 40) || 'ゲームパッド';
+    const btn = pressed.length > 0 ? ` 押下中: ボタン${pressed.join(',')}` : '';
+    text = `ゲームパッド: ${id}（${pad.mapping || 'non-standard'}）${btn}`;
   }
   if (text !== lastPadText) {
     lastPadText = text;
     els.padStatus.textContent = text;
+  }
+  if (screen === 'ride' && !usingBle) {
+    const hint =
+      pressed.length > 0
+        ? `ペダル入力あり（パッド ボタン${pressed.join(',')}）`
+        : connected.length > 0
+          ? '↑ または パッドA を押している間ペダル回転（離すと惰性で減速）'
+          : 'パッド未検出: コントローラーを接続してボタンを押す（↑キーでも回せる）';
+    if (els.demoHint.textContent !== hint) els.demoHint.textContent = hint;
   }
 }
 
 function frame(now: number): void {
   const dt = Math.min(0.1, Math.max(0, (now - lastFrameAt) / 1000));
   lastFrameAt = now;
-  if (now - lastPadCheck > 500) {
+  if (now - lastPadCheck > 200) {
     lastPadCheck = now;
     updatePadStatus();
   }
@@ -376,4 +392,7 @@ els.btnBack.addEventListener('click', () => {
 renderModelInfo();
 mapView.setMarkers(start, null);
 els.setupHint.textContent = DEFAULT_HINT;
+if (import.meta.env.DEV) {
+  (window as unknown as { __vz?: unknown }).__vz = { map: mapView.map, mapView };
+}
 requestAnimationFrame(frame);

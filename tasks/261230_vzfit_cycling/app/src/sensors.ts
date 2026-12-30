@@ -14,13 +14,31 @@ function readGamepads(): ArrayLike<Gamepad | null> {
   return navigator.getGamepads();
 }
 
-/** True while the A button (standard mapping: button 0) is held on any connected gamepad. */
+/** True while the pedal button is held on any connected gamepad.
+ * Standard mapping: A = button 0. Non-standard pads: any face button (0..3). */
 export function gamepadPedalPressed(pads: ArrayLike<Gamepad | null | undefined>): boolean {
   for (let i = 0; i < pads.length; i++) {
     const pad = pads[i];
-    if (pad && pad.buttons.length > 0 && pad.buttons[0]?.pressed) return true;
+    if (!pad || pad.buttons.length === 0) continue;
+    if (pad.mapping === 'standard') {
+      if (pad.buttons[0]?.pressed) return true;
+    } else if ([0, 1, 2, 3].some((n) => pad.buttons[n]?.pressed)) {
+      return true;
+    }
   }
   return false;
+}
+
+export function pressedButtonIndices(pad: Gamepad): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < pad.buttons.length; i++) {
+    if (pad.buttons[i]?.pressed) out.push(i);
+  }
+  return out;
+}
+
+export function connectedGamepads(): Gamepad[] {
+  return Array.from(readGamepads()).filter((p): p is Gamepad => p !== null && p !== undefined);
 }
 
 /** Demo source: hold ArrowUp or gamepad A to pedal at a fixed target cadence. */
