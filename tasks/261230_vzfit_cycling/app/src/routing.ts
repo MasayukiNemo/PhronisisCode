@@ -1,5 +1,12 @@
 import { ROUTING } from './config';
-import { buildRoute, type LonLat, type RouteData, type TrackPoint } from './route';
+import {
+  buildRoute,
+  hasStartUturn,
+  haversine,
+  type LonLat,
+  type RouteData,
+  type TrackPoint,
+} from './route';
 
 export class RoutingError extends Error {}
 
@@ -63,11 +70,69 @@ export function straightRoute(start: LonLat, end: LonLat): RouteData {
 export interface RouteResult {
   route: RouteData;
   warning?: string;
+  /** Set when the start point was nudged so the route does not begin with a U-turn. */
+  adjustedStart?: LonLat;
+}
+
+/** Points along the U-turn route (near where it rejoins the start) to retry as the start. */
+function startUturnCandidates(points: TrackPoint[]): TrackPoint[] {
+  const start = points[0];
+  let travelled = 0;
+  let wentAway = false;
+  let bestIdx = -1;
+  let bestDist = Infinity;
+  const cum: number[] = [0];
+  for (let i = 1; i < points.length; i++) {
+    travelled += haversine(points[i - 1].lon, points[i - 1].lat, points[i].lon, points[i].lat);
+    cum.push(travelled);
+    if (travelled > 300) break;
+    const dStart = haversine(start.lon, start.lat, points[i].lon, points[i].lat);
+    if (dStart > 35) wentAway = true;
+    if (wentAway && dStart < bestDist) {
+      bestDist = dStart;
+      bestIdx = i;
+    }
+  }
+  if (bestIdx < 0 || bestDist > 40) return [];
+  const out: TrackPoint[] = [];
+  const base = cum[bestIdx];
+  for (const extra of [0, 10, 22]) {
+    let idx = bestIdx;
+    while (idx < points.length - 1 && cum[idx] < base + extra) idx++;
+    const p = points[idx];
+    if (!out.some((q) => q.lon === p.lon && q.lat === p.lat)) out.push(p);
+  }
+  return out;
+}
+
+async function tryAdjustStart(
+  start: LonLat,
+  end: LonLat,
+  original: RouteData,
+): Promise<RouteResult | null> {
+  for (const cand of startUturnCandidates(original.points)) {
+    try {
+      const route = await fetchBrouterRoute(cand, end);
+      if (hasStartUturn(route.points)) continue;
+      if (route.total > original.total * 1.15 + 50) continue;
+      const adjustedStart: LonLat = { lon: route.points[0].lon, lat: route.points[0].lat };
+      const moved = haversine(start.lon, start.lat, adjustedStart.lon, adjustedStart.lat);
+      return {
+        route,
+        adjustedStart,
+        warning: `始点がUターンしない位置へ自動調整されました（約${Math.round(moved)}m移動）`,
+      };
+    } catch {
+      /* try the next candidate */
+    }
+  }
+  return null;
 }
 
 export async function routeBetween(start: LonLat, end: LonLat): Promise<RouteResult> {
+  let first: RouteData;
   try {
-    return { route: await fetchBrouterRoute(start, end) };
+    first = await fetchBrouterRoute(start, end);
   } catch (e) {
     const reason = e instanceof Error ? e.message : 'ルート生成に失敗しました';
     return {
@@ -75,6 +140,11 @@ export async function routeBetween(start: LonLat, end: LonLat): Promise<RouteRes
       warning: `${reason}。直線の簡易コースを表示しています（坂なし）`,
     };
   }
+  if (hasStartUturn(first.points)) {
+    const fixed = await tryAdjustStart(start, end, first);
+    if (fixed) return fixed;
+  }
+  return { route: first };
 }
 
 interface SeedFeature {

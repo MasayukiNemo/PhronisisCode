@@ -3,6 +3,7 @@ import {
   bearingDeg,
   buildRoute,
   gradeAt,
+  hasStartUturn,
   haversine,
   headingAt,
   pointAt,
@@ -71,5 +72,40 @@ describe('route', () => {
 
   it('returns zero grade when elevation is marked absent', () => {
     expect(gradeAt(line, line.total / 2, 60, 0.15, false)).toBe(0);
+  });
+});
+
+describe('hasStartUturn', () => {
+  // First points of the real BRouter route from the GSI address point: north 48m then U-turn south.
+  const uturn = [
+    [136.946948, 35.124515, 23.75],
+    [136.946792, 35.124932, 24.25],
+    [136.9468, 35.124943, 24.25],
+    [136.946771, 35.12493, 24.25],
+    [136.946976, 35.124373, 23.75],
+    [136.946998, 35.124343, 23.75],
+    [136.947024, 35.12433, 23.75],
+    [136.947027, 35.124323, 23.75],
+    [136.947039, 35.124293, 23.5],
+    [136.946936, 35.124272, 23.5],
+  ].map(([lon, lat, ele]) => ({ lon, lat, ele }));
+
+  const clean = [
+    [136.946766, 35.124491, 23.25],
+    [136.946613, 35.124906, 23.5],
+    [136.946546, 35.124898, 23.25],
+    [136.945744, 35.124794, 18.25],
+  ].map(([lon, lat, ele]) => ({ lon, lat, ele }));
+
+  it('detects the U-turn returned for the GSI address start', () => {
+    expect(hasStartUturn(uturn)).toBe(true);
+  });
+
+  it('does not flag a route that continues away from the start', () => {
+    expect(hasStartUturn(clean)).toBe(false);
+  });
+
+  it('needs at least three points', () => {
+    expect(hasStartUturn(clean.slice(0, 2))).toBe(false);
   });
 });

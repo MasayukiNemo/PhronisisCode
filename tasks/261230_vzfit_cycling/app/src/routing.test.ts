@@ -1,0 +1,86 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { hasStartUturn } from './route';
+import { routeBetween } from './routing';
+
+const UTURN = [
+  [136.946948, 35.124515, 23.75],
+  [136.946792, 35.124932, 24.25],
+  [136.9468, 35.124943, 24.25],
+  [136.946771, 35.12493, 24.25],
+  [136.946976, 35.124373, 23.75],
+  [136.946998, 35.124343, 23.75],
+  [136.947024, 35.12433, 23.75],
+  [136.947027, 35.124323, 23.75],
+  [136.947039, 35.124293, 23.5],
+  [136.946936, 35.124272, 23.5],
+];
+
+// Starts near the U-turn route's closest approach to the start and heads away (~180 m).
+const CLEAN = [
+  [136.946976, 35.124373, 23.75],
+  [136.9458, 35.12432, 22],
+  [136.945, 35.1243, 21],
+];
+
+function brouterResponse(coords: number[][]): Response {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { 'track-length': '1', 'filtered ascend': 0 },
+          geometry: { type: 'LineString', coordinates: coords },
+        },
+      ],
+    }),
+  } as unknown as Response;
+}
+
+const START = { lon: 136.946948, lat: 35.124515 };
+const END = { lon: 136.9, lat: 35.128 };
+
+describe('routeBetween start U-turn auto adjustment', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('nudges the start and retries when BRouter returns a start U-turn', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('136.946948')) return brouterResponse(UTURN);
+      return brouterResponse(CLEAN);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await routeBetween(START, END);
+    expect(result.adjustedStart).toBeDefined();
+    expect(result.adjustedStart?.lon).toBeCloseTo(136.946976, 5);
+    expect(result.warning).toContain('自動調整');
+    expect(hasStartUturn(result.route.points)).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves a clean route untouched (single request)', async () => {
+    const fetchMock = vi.fn(async () => brouterResponse(CLEAN));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await routeBetween(START, END);
+    expect(result.adjustedStart).toBeUndefined();
+    expect(result.warning).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to a straight line when BRouter fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 500 }) as unknown as Response),
+    );
+
+    const result = await routeBetween(START, END);
+    expect(result.route.source).toBe('fallback');
+    expect(result.warning).toContain('直線');
+  });
+});

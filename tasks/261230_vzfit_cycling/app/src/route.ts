@@ -129,6 +129,28 @@ export function gradeAt(
   return Math.max(-clamp, Math.min(clamp, grade));
 }
 
+/**
+ * True when the route leaves the start and comes back near it within the first ~200 m
+ * (the kind of start U-turn BRouter sometimes produces when snapping the start point).
+ */
+export function hasStartUturn(points: TrackPoint[], maxTravelM = 200): boolean {
+  if (points.length < 3) return false;
+  const start = points[0];
+  let travelled = 0;
+  let wentAway = false;
+  let prev = start;
+  for (let i = 1; i < points.length; i++) {
+    const cur = points[i];
+    travelled += haversine(prev.lon, prev.lat, cur.lon, cur.lat);
+    prev = cur;
+    if (travelled > maxTravelM) break;
+    const dStart = haversine(start.lon, start.lat, cur.lon, cur.lat);
+    if (dStart > 35) wentAway = true;
+    if (wentAway && dStart < 25) return true;
+  }
+  return false;
+}
+
 export function routeHasElevation(route: RouteData): boolean {
   return route.source !== 'fallback' && route.points.some((p) => p.ele !== 0);
 }

@@ -95,7 +95,6 @@ let profileHandle: ProfileHandle | null = null;
 
 let acc = 0;
 let lastFrameAt = performance.now();
-let lastCamAt = 0;
 let lastHudAt = 0;
 let lastPadCheck = 0;
 let lastPadText = '';
@@ -124,6 +123,9 @@ const PRESET_KEY = 'vzfit.camPresets.v1';
 
 /** Ride camera tuning (exposed in dev as window.__vz.cam). */
 const cam: CamValues = { ...DEFAULT_CAM };
+/** Smoothed camera actually rendered each frame (approaches cam when presets/sliders change). */
+const camNow: CamValues = { ...cam };
+let lastAppliedBuilding = -1;
 
 function numOr(v: unknown, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
@@ -182,7 +184,6 @@ const buildingButtons = Array.from(
 );
 
 function applyBuilding(): void {
-  mapView.setBuildingScale(cam.building);
   for (const btn of buildingButtons) {
     const v = Number(btn.dataset.building);
     btn.classList.toggle('active', Math.abs(v - normalizeBuilding(cam.building)) < 0.001);
@@ -214,7 +215,6 @@ function readCamInputs(): void {
   cam.lookAhead = Number(els.camLook.value);
   cam.topPad = Number(els.camPad.value);
   syncCamInputs();
-  if (screen === 'ride') updateCamera(true);
 }
 
 const mapView = new MapView($('map'));
@@ -283,6 +283,10 @@ async function buildRouteFromSelection(): Promise<void> {
   const result = await routeBetween(start, end);
   if (seq !== routeSeq) return;
   route = result.route;
+  if (result.adjustedStart) {
+    start = result.adjustedStart;
+    mapView.setMarkers(start, end);
+  }
   routeWarning = result.warning ?? null;
   mapView.drawRoute(route);
   showPreview(route, routeWarning);
@@ -346,24 +350,42 @@ function startRide(): void {
   els.rideSource.dataset.state = usingBle ? 'connected' : 'idle';
 
   mapView.enterRide(route);
+  // Start from a flatter, wider camera and glide into the ride view instead of cutting.
+  Object.assign(camNow, cam);
+  camNow.pitch = Math.min(cam.pitch, 40);
+  camNow.zoom = Math.min(cam.zoom, 16);
+  camNow.lookAhead = 0;
+  camNow.topPad = 0;
+  lastAppliedBuilding = cam.building;
+  mapView.setBuildingScale(cam.building);
   profileHandle = createProfile(els.profile, route);
   profileHandle.update(0);
   acc = 0;
   lastFrameAt = performance.now();
-  lastCamAt = 0;
   lastHudAt = 0;
   updateHudNow();
-  updateCamera(true);
+  updateCamera();
 }
 
-function updateCamera(force = false): void {
+function smoothCamera(dt: number): void {
+  const k = 1 - Math.exp(-dt / 0.22);
+  for (const key of ['pitch', 'zoom', 'lookAhead', 'topPad'] as const) {
+    const diff = cam[key] - camNow[key];
+    camNow[key] = Math.abs(diff) < 0.01 ? cam[key] : camNow[key] + diff * k;
+  }
+  const bDiff = cam.building - camNow.building;
+  camNow.building = Math.abs(bDiff) < 0.01 ? cam.building : camNow.building + bDiff * k;
+  if (Math.abs(camNow.building - lastAppliedBuilding) > 0.01) {
+    lastAppliedBuilding = camNow.building;
+    mapView.setBuildingScale(camNow.building);
+  }
+}
+
+function updateCamera(): void {
   if (!engine || !route) return;
-  const now = performance.now();
-  if (!force && now - lastCamAt < 50) return;
-  lastCamAt = now;
   const pos = engine.position();
-  const look = sampleAt(route, Math.min(route.total, engine.s + cam.lookAhead));
-  mapView.updateRide(pos, pos.heading, look, cam.pitch, cam.zoom, cam.topPad);
+  const look = sampleAt(route, Math.min(route.total, engine.s + camNow.lookAhead));
+  mapView.updateRide(pos, pos.heading, look, camNow.pitch, camNow.zoom, camNow.topPad);
 }
 
 function updateHudNow(): void {
@@ -433,12 +455,16 @@ function updatePadStatus(): void {
     els.padStatus.textContent = text;
   }
   if (screen === 'ride' && !usingBle) {
-    const hint =
-      pressed.length > 0
-        ? `ペダル入力あり（パッド ボタン${pressed.join(',')}）`
-        : connected.length > 0
-          ? '↑ または パッドA を押している間ペダル回転（離すと惰性で減速）'
-          : 'パッド未検出: コントローラーを接続してボタンを押す（↑キーでも回せる）';
+    let hint: string;
+    if (demoSource && demoSource.currentMode === 'hold') {
+      hint = `長押し入力: ${Math.round(demoSource.currentRpm)}rpm`;
+    } else if (demoSource && demoSource.currentMode === 'tap') {
+      hint = `タップ入力: ${Math.round(demoSource.currentRpm)}rpm（一定リズムで ↑ / A）`;
+    } else if (connected.length > 0) {
+      hint = '↑ / A を一定リズムでタップ（1秒に1回で60rpm）。長押しで90rpm';
+    } else {
+      hint = 'パッド未検出: ↑を一定リズムでタップ、または長押し（接続後はAも可）';
+    }
     if (els.demoHint.textContent !== hint) els.demoHint.textContent = hint;
   }
 }
@@ -446,6 +472,7 @@ function updatePadStatus(): void {
 function frame(now: number): void {
   const dt = Math.min(0.1, Math.max(0, (now - lastFrameAt) / 1000));
   lastFrameAt = now;
+  smoothCamera(dt);
   if (now - lastPadCheck > 200) {
     lastPadCheck = now;
     updatePadStatus();
@@ -534,7 +561,6 @@ document.querySelectorAll<HTMLButtonElement>('[data-preset-apply]').forEach((btn
     Object.assign(cam, preset);
     syncCamInputs();
     applyBuilding();
-    if (screen === 'ride') updateCamera(true);
   });
 });
 
@@ -563,7 +589,6 @@ els.btnCamReset.addEventListener('click', () => {
   Object.assign(cam, DEFAULT_CAM);
   syncCamInputs();
   applyBuilding();
-  if (screen === 'ride') updateCamera(true);
 });
 
 els.btnQuit.addEventListener('click', () => {
@@ -585,6 +610,6 @@ applyBuilding();
 mapView.setMarkers(start, null);
 els.setupHint.textContent = DEFAULT_HINT;
 if (import.meta.env.DEV) {
-  (window as unknown as { __vz?: unknown }).__vz = { map: mapView.map, mapView, cam };
+  (window as unknown as { __vz?: unknown }).__vz = { map: mapView.map, mapView, cam, camNow };
 }
 requestAnimationFrame(frame);
