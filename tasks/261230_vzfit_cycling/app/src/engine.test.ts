@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import { MODEL } from './config';
+import { RideEngine } from './engine';
+import { buildRoute } from './route';
+
+function shortRoute() {
+  return buildRoute(
+    [
+      { lon: 139.7, lat: 35.0, ele: 0 },
+      { lon: 139.7, lat: 35.003, ele: 0 },
+    ],
+    'brouter',
+    'test',
+  );
+}
+
+describe('RideEngine', () => {
+  it('stays at rest without cadence', () => {
+    const e = new RideEngine(shortRoute());
+    for (let i = 0; i < 300; i++) e.update(MODEL.stepSec, 0);
+    expect(e.v).toBe(0);
+    expect(e.s).toBe(0);
+    expect(e.finished).toBe(false);
+  });
+
+  it('accelerates with cadence, then finishes at the goal with stats', () => {
+    const e = new RideEngine(shortRoute());
+    for (let i = 0; i < 600; i++) e.update(MODEL.stepSec, 90);
+    expect(e.cadence).toBeCloseTo(90, 0);
+    expect(e.powerW).toBeCloseTo(180, 0);
+    expect(e.v * 3.6).toBeGreaterThan(20);
+    let guard = 0;
+    while (!e.finished && guard < 4000) {
+      e.update(MODEL.stepSec, 90);
+      guard++;
+    }
+    expect(e.finished).toBe(true);
+    expect(e.s).toBeCloseTo(e.route.total, 3);
+    expect(e.averageSpeedKmh).toBeGreaterThan(20);
+    expect(e.averageCadence).toBeGreaterThan(80);
+    expect(e.maxSpeedKmh).toBeGreaterThanOrEqual(e.averageSpeedKmh * 0.9);
+  });
+
+  it('coasts down to a stop when cadence stops', () => {
+    const e = new RideEngine(shortRoute());
+    for (let i = 0; i < 300; i++) e.update(MODEL.stepSec, 90);
+    const v0 = e.v;
+    expect(v0).toBeGreaterThan(3);
+    for (let i = 0; i < 400; i++) e.update(MODEL.stepSec, 0);
+    expect(e.v).toBeLessThan(0.2);
+  });
+});

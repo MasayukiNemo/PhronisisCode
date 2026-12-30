@@ -1,0 +1,76 @@
+import { MODEL } from './config';
+import { advanceSpeed, equilibriumSpeed, powerFromCadence } from './model';
+import { gradeAt, pointAt, routeHasElevation, type RouteData, type RoutePoint } from './route';
+
+/** Ride simulation: cadence in, distance along the route out. */
+export class RideEngine {
+  readonly route: RouteData;
+  private readonly hasElevation: boolean;
+  s = 0;
+  v = 0;
+  cadence = 0;
+  powerW = 0;
+  grade = 0;
+  elapsed = 0;
+  finished = false;
+  maxV = 0;
+  private cadenceSum = 0;
+
+  constructor(route: RouteData) {
+    this.route = route;
+    this.hasElevation = routeHasElevation(route);
+    this.reset();
+  }
+
+  reset(): void {
+    this.s = 0;
+    this.v = 0;
+    this.cadence = 0;
+    this.powerW = 0;
+    this.elapsed = 0;
+    this.finished = false;
+    this.maxV = 0;
+    this.cadenceSum = 0;
+    this.grade = gradeAt(this.route, 0, MODEL.gradeWindowM, MODEL.gradeClamp, this.hasElevation);
+  }
+
+  update(dt: number, rawCadenceRpm: number): void {
+    if (this.finished) return;
+    const raw = Math.max(0, Math.min(240, rawCadenceRpm));
+    const k = 1 - Math.exp(-dt / MODEL.cadenceEmaTauSec);
+    this.cadence += (raw - this.cadence) * k;
+    if (this.cadence < 0.05) this.cadence = 0;
+
+    this.powerW = powerFromCadence(this.cadence);
+    this.grade = gradeAt(this.route, this.s, MODEL.gradeWindowM, MODEL.gradeClamp, this.hasElevation);
+    const vEq = equilibriumSpeed(this.powerW, this.grade);
+    let v = advanceSpeed(this.v, vEq, dt);
+    if (this.cadence < 1 && v < MODEL.stopSpeedMps) v = 0;
+    this.v = v;
+
+    this.s = Math.min(this.route.total, this.s + v * dt);
+    this.elapsed += dt;
+    this.maxV = Math.max(this.maxV, v);
+    this.cadenceSum += this.cadence * dt;
+    if (this.s >= this.route.total - 1e-6) {
+      this.s = this.route.total;
+      this.finished = true;
+    }
+  }
+
+  position(): RoutePoint {
+    return pointAt(this.route, this.s);
+  }
+
+  get averageCadence(): number {
+    return this.elapsed > 0 ? this.cadenceSum / this.elapsed : 0;
+  }
+
+  get averageSpeedKmh(): number {
+    return this.elapsed > 0 ? (this.s / this.elapsed) * 3.6 : 0;
+  }
+
+  get maxSpeedKmh(): number {
+    return this.maxV * 3.6;
+  }
+}

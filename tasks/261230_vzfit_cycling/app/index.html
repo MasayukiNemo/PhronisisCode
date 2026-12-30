@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>ブラウザサイクリング（骨格）</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="map" aria-label="地図"></div>
+
+      <section id="screen-setup" class="screen">
+        <div class="panel setup">
+          <h1>ブラウザサイクリング</h1>
+          <p class="sub">地図をクリックして始点 → 終点。自転車ルートを引いて走る。</p>
+          <p id="setup-hint" class="hint">始点をクリック</p>
+          <div class="row">
+            <button id="btn-seed" type="button">サンプルコース</button>
+            <button id="btn-clear" type="button" class="ghost">クリア</button>
+          </div>
+          <div class="row">
+            <button id="btn-connect" type="button">CAD70を接続</button>
+            <span id="ble-status" class="status" data-state="idle">未接続</span>
+          </div>
+          <p class="tiny">未接続ならキーボードの ↑ を押している間ペダル回転（デモ走行）</p>
+        </div>
+
+        <div id="route-preview" class="panel preview hidden">
+          <div class="preview-head">
+            <span id="preview-name" class="route-name"></span>
+            <span id="preview-source" class="chip"></span>
+          </div>
+          <div id="preview-stats" class="preview-stats"></div>
+          <p id="preview-warning" class="warning hidden"></p>
+          <button id="btn-ride" type="button" class="primary wide">このコースを走る</button>
+        </div>
+      </section>
+
+      <section id="screen-ride" class="screen hidden">
+        <div class="panel hud">
+          <div class="speed">
+            <span id="hud-speed">0.0</span><small>km/h</small><span class="badge">推定</span>
+          </div>
+          <div class="hud-grid">
+            <div><label>ケイデンス</label><b id="hud-cad">0</b><span>rpm</span></div>
+            <div><label>推定パワー</label><b id="hud-power">0</b><span>W</span></div>
+            <div><label>距離</label><b id="hud-dist">0.00</b><span>km</span></div>
+            <div><label>残り</label><b id="hud-rem">0.00</b><span>km</span></div>
+            <div><label>勾配</label><b id="hud-grade">+0.0</b><span>%</span></div>
+            <div><label>時間</label><b id="hud-time">00:00</b></div>
+          </div>
+        </div>
+
+        <div class="ride-top">
+          <span id="ride-source" class="status" data-state="idle">デモ走行</span>
+          <button id="btn-info" type="button">推定モデル</button>
+          <button id="btn-quit" type="button" class="ghost">終了</button>
+        </div>
+
+        <div id="model-info" class="panel model-info hidden"></div>
+        <div class="profile-wrap">
+          <svg id="profile" class="profile" aria-label="標高プロファイル"></svg>
+        </div>
+        <div id="demo-hint" class="demo-hint">↑ を押している間ペダル回転（離すと惰性で減速）</div>
+      </section>
+
+      <section id="screen-result" class="screen hidden">
+        <div class="panel result">
+          <h2>ゴール</h2>
+          <div class="result-grid">
+            <div><label>距離</label><b id="res-dist">0.00</b><span>km</span></div>
+            <div><label>時間</label><b id="res-time">00:00</b></div>
+            <div><label>平均速度</label><b id="res-avg">0.0</b><span>km/h</span></div>
+            <div><label>最高速度</label><b id="res-max">0.0</b><span>km/h</span></div>
+            <div><label>平均ケイデンス</label><b id="res-cad">0</b><span>rpm</span></div>
+            <div><label>獲得標高</label><b id="res-ascent">0</b><span>m</span></div>
+          </div>
+          <p class="tiny">
+            速度・パワー・距離はケイデンスと仮定モデルからの推定値です（実測はケイデンスと時間のみ）
+          </p>
+          <div class="row">
+            <button id="btn-again" type="button" class="primary">もう一度走る</button>
+            <button id="btn-back" type="button">コース設定へ</button>
+          </div>
+        </div>
+      </section>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

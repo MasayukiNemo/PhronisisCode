@@ -1,0 +1,343 @@
+import './style.css';
+import { MAP, MODEL } from './config';
+import { RideEngine } from './engine';
+import { MapView } from './map';
+import { createProfile, type ProfileHandle } from './profile';
+import { loadSeedRoute, routeBetween } from './routing';
+import { sampleAt, type LonLat, type RouteData } from './route';
+import { BleCadenceSensor, KeyboardCadenceSource, type SensorState } from './sensors';
+
+function $<T extends HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`要素が見つかりません: #${id}`);
+  return el as T;
+}
+
+const els = {
+  setup: $('screen-setup'),
+  ride: $('screen-ride'),
+  result: $('screen-result'),
+  setupHint: $('setup-hint'),
+  preview: $('route-preview'),
+  previewName: $('preview-name'),
+  previewSource: $('preview-source'),
+  previewStats: $('preview-stats'),
+  previewWarning: $('preview-warning'),
+  btnSeed: $<HTMLButtonElement>('btn-seed'),
+  btnClear: $<HTMLButtonElement>('btn-clear'),
+  btnConnect: $<HTMLButtonElement>('btn-connect'),
+  bleStatus: $('ble-status'),
+  btnRide: $<HTMLButtonElement>('btn-ride'),
+  hudSpeed: $('hud-speed'),
+  hudCad: $('hud-cad'),
+  hudPower: $('hud-power'),
+  hudDist: $('hud-dist'),
+  hudRem: $('hud-rem'),
+  hudGrade: $('hud-grade'),
+  hudTime: $('hud-time'),
+  rideSource: $('ride-source'),
+  btnInfo: $<HTMLButtonElement>('btn-info'),
+  btnQuit: $<HTMLButtonElement>('btn-quit'),
+  modelInfo: $('model-info'),
+  profile: document.getElementById('profile') as unknown as SVGSVGElement,
+  demoHint: $('demo-hint'),
+  resDist: $('res-dist'),
+  resTime: $('res-time'),
+  resAvg: $('res-avg'),
+  resMax: $('res-max'),
+  resCad: $('res-cad'),
+  resAscent: $('res-ascent'),
+  btnAgain: $<HTMLButtonElement>('btn-again'),
+  btnBack: $<HTMLButtonElement>('btn-back'),
+};
+
+type Screen = 'setup' | 'ride' | 'result';
+type SourceLabel = Record<RouteData['source'], string>;
+
+const SOURCE_LABEL: SourceLabel = {
+  brouter: 'BRouter',
+  seed: 'サンプル',
+  fallback: '簡易（直線）',
+};
+
+let screen: Screen = 'setup';
+let start: LonLat | null = null;
+let end: LonLat | null = null;
+let route: RouteData | null = null;
+let routeWarning: string | null = null;
+let routeSeq = 0;
+
+let engine: RideEngine | null = null;
+let demoSource: KeyboardCadenceSource | null = null;
+let usingBle = false;
+let profileHandle: ProfileHandle | null = null;
+
+let acc = 0;
+let lastFrameAt = performance.now();
+let lastCamAt = 0;
+let lastHudAt = 0;
+
+const mapView = new MapView($('map'));
+const sensor = new BleCadenceSensor();
+
+function fmtTime(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  return `${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function renderModelInfo(): void {
+  const m = MODEL;
+  els.modelInfo.innerHTML =
+    `<h3>推定モデル（実測はケイデンスと時間のみ）</h3>` +
+    `<p>推定パワー: P = ${m.pRefW}W × min(ケイデンス, ${m.maxCadenceRpm}) / ${m.refCadenceRpm}</p>` +
+    `<p>抵抗: F = m g sinθ + Crr m g cosθ + ½ ρ CdA v²</p>` +
+    `<p>平衡速度: P/v = F を満たす v（上限 ${Math.round(m.maxEqSpeedMps * 3.6)}km/h）</p>` +
+    `<p>慣性: 平衡速度へ時定数 τ で追従（加速 ${m.tauAccelSec}秒 / 惰性 ${m.tauCoastSec}秒）</p>` +
+    `<p>定数: m=${m.massKg}kg, Crr=${m.crr}, CdA=${m.cda}, ρ=${m.rho}, g=${m.g}` +
+    `／勾配は ±${Math.round(m.gradeClamp * 100)}% クランプ、前方 ${m.gradeWindowM}m 平均</p>` +
+    `<p>センサー: 通知が ${m.cadenceTimeoutMs / 1000} 秒途切れたら 0rpm、ケイデンス平滑 τ=${m.cadenceEmaTauSec}秒</p>`;
+}
+
+function showPreview(r: RouteData, warning: string | null): void {
+  els.previewName.textContent = r.name;
+  els.previewSource.textContent = SOURCE_LABEL[r.source];
+  const km = (r.total / 1000).toFixed(2);
+  const estMin = Math.max(1, Math.round((r.total / 1000 / 18) * 60));
+  els.previewStats.textContent =
+    `距離 ${km} km ／ 獲得標高 ${Math.round(r.ascent)} m ／ 推定所要 ${estMin} 分（18km/h想定）`;
+  if (warning) {
+    els.previewWarning.textContent = warning;
+    els.previewWarning.classList.remove('hidden');
+  } else {
+    els.previewWarning.textContent = '';
+    els.previewWarning.classList.add('hidden');
+  }
+  els.preview.classList.remove('hidden');
+}
+
+mapView.onClick((p) => {
+  if (screen !== 'setup') return;
+  if (!start || (start && end)) {
+    routeSeq++;
+    start = p;
+    end = null;
+    route = null;
+    routeWarning = null;
+    mapView.clearRoute();
+    mapView.setMarkers(start, null);
+    els.preview.classList.add('hidden');
+    els.setupHint.textContent = '終点をクリック';
+    return;
+  }
+  end = p;
+  mapView.setMarkers(start, end);
+  void buildRouteFromSelection();
+});
+
+async function buildRouteFromSelection(): Promise<void> {
+  if (!start || !end) return;
+  const seq = ++routeSeq;
+  els.setupHint.textContent = 'ルート生成中...';
+  els.preview.classList.add('hidden');
+  const result = await routeBetween(start, end);
+  if (seq !== routeSeq) return;
+  route = result.route;
+  routeWarning = result.warning ?? null;
+  mapView.drawRoute(route);
+  showPreview(route, routeWarning);
+  els.setupHint.textContent = 'ルート生成完了（地図をクリックすると始点からやり直し）';
+}
+
+async function loadSeed(): Promise<void> {
+  const seq = ++routeSeq;
+  els.setupHint.textContent = 'サンプルコースを読み込み中...';
+  try {
+    const r = await loadSeedRoute();
+    if (seq !== routeSeq) return;
+    route = r;
+    routeWarning = null;
+    start = { lon: r.points[0].lon, lat: r.points[0].lat };
+    end = { lon: r.points[r.points.length - 1].lon, lat: r.points[r.points.length - 1].lat };
+    mapView.setMarkers(start, end);
+    mapView.drawRoute(r);
+    showPreview(r, null);
+    els.setupHint.textContent = 'サンプルコース読込完了（地図をクリックすると始点からやり直し）';
+  } catch (e) {
+    if (seq !== routeSeq) return;
+    els.setupHint.textContent = e instanceof Error ? e.message : 'サンプルコース読込失敗';
+  }
+}
+
+function clearSelection(): void {
+  routeSeq++;
+  start = null;
+  end = null;
+  route = null;
+  routeWarning = null;
+  mapView.clearRoute();
+  mapView.setMarkers(null, null);
+  els.preview.classList.add('hidden');
+  els.setupHint.textContent = '始点をクリック';
+}
+
+function disposeDemoSource(): void {
+  demoSource?.dispose();
+  demoSource = null;
+}
+
+function startRide(): void {
+  if (!route) return;
+  engine = new RideEngine(route);
+  disposeDemoSource();
+  usingBle = sensor.connected;
+  if (!usingBle) demoSource = new KeyboardCadenceSource(90);
+
+  screen = 'ride';
+  els.setup.classList.add('hidden');
+  els.result.classList.add('hidden');
+  els.ride.classList.remove('hidden');
+  els.modelInfo.classList.add('hidden');
+  els.demoHint.classList.toggle('hidden', usingBle);
+  els.rideSource.textContent = usingBle ? 'CAD70 接続中' : 'デモ走行（↑キー）';
+  els.rideSource.dataset.state = usingBle ? 'connected' : 'idle';
+
+  mapView.enterRide(route);
+  profileHandle = createProfile(els.profile, route);
+  profileHandle.update(0);
+  acc = 0;
+  lastFrameAt = performance.now();
+  lastCamAt = 0;
+  lastHudAt = 0;
+  updateHudNow();
+  updateCamera(true);
+}
+
+function updateCamera(force = false): void {
+  if (!engine || !route) return;
+  const now = performance.now();
+  if (!force && now - lastCamAt < 50) return;
+  lastCamAt = now;
+  const pos = engine.position();
+  const look = sampleAt(route, Math.min(route.total, engine.s + MAP.lookAheadM));
+  mapView.updateRide(pos, pos.heading, look);
+}
+
+function updateHudNow(): void {
+  if (!engine || !route) return;
+  els.hudSpeed.textContent = (engine.v * 3.6).toFixed(1);
+  els.hudCad.textContent = String(Math.round(engine.cadence));
+  els.hudPower.textContent = String(Math.round(engine.powerW));
+  els.hudDist.textContent = (engine.s / 1000).toFixed(2);
+  els.hudRem.textContent = ((route.total - engine.s) / 1000).toFixed(2);
+  const gradePct = engine.grade * 100;
+  els.hudGrade.textContent = `${gradePct >= 0 ? '+' : ''}${gradePct.toFixed(1)}`;
+  els.hudTime.textContent = fmtTime(engine.elapsed);
+  profileHandle?.update(engine.s);
+}
+
+function finishRide(): void {
+  if (!engine || !route || screen !== 'ride') return;
+  screen = 'result';
+  updateHudNow();
+  disposeDemoSource();
+  els.resDist.textContent = (route.total / 1000).toFixed(2);
+  els.resTime.textContent = fmtTime(engine.elapsed);
+  els.resAvg.textContent = engine.averageSpeedKmh.toFixed(1);
+  els.resMax.textContent = engine.maxSpeedKmh.toFixed(1);
+  els.resCad.textContent = String(Math.round(engine.averageCadence));
+  els.resAscent.textContent = String(Math.round(route.ascent));
+  els.ride.classList.add('hidden');
+  els.setup.classList.add('hidden');
+  els.result.classList.remove('hidden');
+}
+
+function backToSetup(): void {
+  screen = 'setup';
+  disposeDemoSource();
+  els.ride.classList.add('hidden');
+  els.result.classList.add('hidden');
+  els.setup.classList.remove('hidden');
+  mapView.leaveRide();
+  if (route) {
+    if (start) mapView.setMarkers(start, end);
+    mapView.drawRoute(route);
+    showPreview(route, routeWarning);
+  }
+}
+
+function frame(now: number): void {
+  const dt = Math.min(0.1, Math.max(0, (now - lastFrameAt) / 1000));
+  lastFrameAt = now;
+  if (screen === 'ride' && engine && route) {
+    const raw = usingBle ? sensor.read() : (demoSource?.read() ?? 0);
+    acc += dt;
+    let guard = 0;
+    while (acc >= MODEL.stepSec && guard < 8) {
+      engine.update(MODEL.stepSec, raw);
+      acc -= MODEL.stepSec;
+      guard++;
+    }
+    if (guard >= 8) acc = 0;
+    updateCamera();
+    if (now - lastHudAt > 66) {
+      lastHudAt = now;
+      updateHudNow();
+    }
+    if (engine.finished) finishRide();
+  }
+  requestAnimationFrame(frame);
+}
+
+sensor.onState = (state: SensorState, detail: string) => {
+  els.bleStatus.textContent = detail;
+  els.bleStatus.dataset.state = state;
+  els.btnConnect.textContent =
+    state === 'connected' ? 'CAD70を切断' : state === 'connecting' ? '選択中...' : 'CAD70を接続';
+  els.btnConnect.disabled = state === 'connecting';
+  if (screen === 'ride' && usingBle) {
+    if (state === 'connected') {
+      els.rideSource.textContent = 'CAD70 接続中';
+      els.rideSource.dataset.state = 'connected';
+    } else if (state !== 'connecting') {
+      els.rideSource.textContent = 'CAD70 切断（惰性で減速）';
+      els.rideSource.dataset.state = 'disconnected';
+    }
+  }
+};
+
+els.btnSeed.addEventListener('click', () => {
+  void loadSeed();
+});
+
+els.btnClear.addEventListener('click', () => {
+  clearSelection();
+});
+
+els.btnConnect.addEventListener('click', () => {
+  if (sensor.connected) sensor.disconnect();
+  else void sensor.connect();
+});
+
+els.btnRide.addEventListener('click', () => {
+  startRide();
+});
+
+els.btnInfo.addEventListener('click', () => {
+  els.modelInfo.classList.toggle('hidden');
+});
+
+els.btnQuit.addEventListener('click', () => {
+  backToSetup();
+});
+
+els.btnAgain.addEventListener('click', () => {
+  startRide();
+});
+
+els.btnBack.addEventListener('click', () => {
+  backToSetup();
+});
+
+renderModelInfo();
+requestAnimationFrame(frame);

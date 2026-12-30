@@ -1,0 +1,189 @@
+import { LngLatBounds, Map as MlMap, Marker, type GeoJSONSource } from 'maplibre-gl';
+import type { Feature, FeatureCollection, LineString } from 'geojson';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { MAP } from './config';
+import type { LonLat, RouteData } from './route';
+
+const ROUTE_SOURCE = 'planned-route';
+const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+function lineFeature(route: RouteData): Feature<LineString> {
+  return {
+    type: 'Feature',
+    properties: {},
+    geometry: {
+      type: 'LineString',
+      coordinates: route.points.map((p) => [p.lon, p.lat]),
+    },
+  };
+}
+
+function pinElement(label: string, kind: 'start' | 'end'): HTMLElement {
+  const el = document.createElement('div');
+  el.className = `pin pin-${kind}`;
+  el.textContent = label;
+  return el;
+}
+
+/** Owns the MapLibre map: setup view (route preview) and ride view (camera follow). */
+export class MapView {
+  readonly map: MlMap;
+  private startMarker: Marker | null = null;
+  private endMarker: Marker | null = null;
+  private riderMarker: Marker | null = null;
+  private styleReady = false;
+  private pendingRoute: RouteData | null = null;
+  private clickHandler: ((p: LonLat) => void) | null = null;
+  private clickEnabled = true;
+
+  constructor(container: HTMLElement) {
+    this.map = new MlMap({
+      container,
+      style: MAP.styleUrl,
+      center: MAP.initialCenter,
+      zoom: MAP.initialZoom,
+      pitch: 0,
+      bearing: 0,
+      attributionControl: { compact: true },
+    });
+    this.map.on('load', () => {
+      this.styleReady = true;
+      if (this.pendingRoute) {
+        const route = this.pendingRoute;
+        this.pendingRoute = null;
+        this.drawRoute(route);
+      }
+    });
+    this.map.on('click', (e) => {
+      if (!this.clickEnabled || !this.clickHandler) return;
+      this.clickHandler({ lon: e.lngLat.lng, lat: e.lngLat.lat });
+    });
+  }
+
+  onClick(handler: (p: LonLat) => void): void {
+    this.clickHandler = handler;
+  }
+
+  setClickEnabled(enabled: boolean): void {
+    this.clickEnabled = enabled;
+  }
+
+  setInteractive(enabled: boolean): void {
+    const m = this.map;
+    const handlers = [m.dragPan, m.scrollZoom, m.boxZoom, m.doubleClickZoom, m.touchZoomRotate, m.keyboard];
+    for (const h of handlers) {
+      if (enabled) h.enable();
+      else h.disable();
+    }
+  }
+
+  private ensureRouteLayers(): void {
+    if (!this.styleReady) return;
+    const map = this.map;
+    if (!map.getSource(ROUTE_SOURCE)) {
+      map.addSource(ROUTE_SOURCE, { type: 'geojson', data: EMPTY });
+      map.addLayer({
+        id: 'route-casing',
+        type: 'line',
+        source: ROUTE_SOURCE,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#0a0f1e', 'line-width': 9, 'line-opacity': 0.7 },
+      });
+      map.addLayer({
+        id: 'route-line',
+        type: 'line',
+        source: ROUTE_SOURCE,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#3df5c0', 'line-width': 4.5, 'line-opacity': 0.95 },
+      });
+    }
+  }
+
+  private setRouteData(data: Feature<LineString> | FeatureCollection): void {
+    const src = this.map.getSource(ROUTE_SOURCE) as GeoJSONSource | undefined;
+    src?.setData(data);
+  }
+
+  drawRoute(route: RouteData): void {
+    if (!this.styleReady) {
+      this.pendingRoute = route;
+      return;
+    }
+    this.ensureRouteLayers();
+    this.setRouteData(lineFeature(route));
+    const bounds = new LngLatBounds();
+    for (const p of route.points) bounds.extend([p.lon, p.lat]);
+    const leftPad = Math.min(400, Math.max(24, Math.round(window.innerWidth * 0.3)));
+    this.map.fitBounds(bounds, {
+      padding: { top: 90, bottom: 190, left: leftPad, right: 60 },
+      maxZoom: 16,
+      duration: 500,
+    });
+  }
+
+  clearRoute(): void {
+    this.setRouteData(EMPTY);
+  }
+
+  setMarkers(start: LonLat | null, end: LonLat | null): void {
+    this.startMarker?.remove();
+    this.startMarker = null;
+    this.endMarker?.remove();
+    this.endMarker = null;
+    if (start) {
+      this.startMarker = new Marker({ element: pinElement('A', 'start'), anchor: 'center' })
+        .setLngLat([start.lon, start.lat])
+        .addTo(this.map);
+    }
+    if (end) {
+      this.endMarker = new Marker({ element: pinElement('B', 'end'), anchor: 'center' })
+        .setLngLat([end.lon, end.lat])
+        .addTo(this.map);
+    }
+  }
+
+  enterRide(route: RouteData): void {
+    this.setClickEnabled(false);
+    this.setInteractive(false);
+    this.map.getCanvas().style.cursor = 'default';
+    this.startMarker?.remove();
+    this.startMarker = null;
+    this.endMarker?.remove();
+    this.endMarker = null;
+    this.ensureRouteLayers();
+    this.setRouteData(lineFeature(route));
+    if (!this.riderMarker) {
+      const el = document.createElement('div');
+      el.className = 'rider';
+      el.innerHTML =
+        '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">' +
+        '<path d="M12 2 L20 22 L12 17.5 L4 22 Z" fill="#ffffff" stroke="#0a0f1e" ' +
+        'stroke-width="1.5" stroke-linejoin="round"/></svg>';
+      this.riderMarker = new Marker({
+        element: el,
+        anchor: 'center',
+        rotationAlignment: 'map',
+      })
+        .setLngLat([route.points[0].lon, route.points[0].lat])
+        .addTo(this.map);
+    }
+  }
+
+  updateRide(rider: LonLat, heading: number, center: LonLat): void {
+    this.riderMarker?.setLngLat([rider.lon, rider.lat]).setRotation(heading);
+    this.map.jumpTo({
+      center: [center.lon, center.lat],
+      bearing: heading,
+      pitch: MAP.ridePitch,
+      zoom: MAP.rideZoom,
+    });
+  }
+
+  leaveRide(): void {
+    this.riderMarker?.remove();
+    this.riderMarker = null;
+    this.map.getCanvas().style.cursor = 'crosshair';
+    this.setInteractive(true);
+    this.setClickEnabled(true);
+  }
+}
