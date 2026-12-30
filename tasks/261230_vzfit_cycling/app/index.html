@@ -55,11 +55,62 @@
 
         <div class="ride-top">
           <span id="ride-source" class="status" data-state="idle">デモ走行</span>
+          <button id="btn-cam" type="button">視点</button>
           <button id="btn-info" type="button">推定モデル</button>
           <button id="btn-quit" type="button" class="ghost">終了</button>
         </div>
 
         <div id="model-info" class="panel model-info hidden"></div>
+        <div id="cam-panel" class="panel cam-panel hidden">
+          <h3>視点調整（3つまでプリセット保存）</h3>
+          <label class="slider"
+            ><span>傾き pitch</span
+            ><input id="cam-pitch" type="range" min="60" max="85" step="1" /><output
+              id="cam-pitch-val"
+            ></output
+          ></label>
+          <label class="slider"
+            ><span>ズーム zoom</span
+            ><input id="cam-zoom" type="range" min="17.5" max="20.5" step="0.1" /><output
+              id="cam-zoom-val"
+            ></output
+          ></label>
+          <label class="slider"
+            ><span>先読み m</span
+            ><input id="cam-look" type="range" min="0" max="30" step="1" /><output
+              id="cam-look-val"
+            ></output
+          ></label>
+          <label class="slider"
+            ><span>上余白 px</span
+            ><input id="cam-pad" type="range" min="0" max="500" step="10" /><output
+              id="cam-pad-val"
+            ></output
+          ></label>
+          <div class="presets">
+            <div class="preset">
+              <span class="preset-label">P1</span
+              ><span class="preset-val" data-preset-val="0"></span
+              ><button type="button" data-preset-apply="0">適用</button
+              ><button type="button" data-preset-save="0">保存</button>
+            </div>
+            <div class="preset">
+              <span class="preset-label">P2</span
+              ><span class="preset-val" data-preset-val="1"></span
+              ><button type="button" data-preset-apply="1">適用</button
+              ><button type="button" data-preset-save="1">保存</button>
+            </div>
+            <div class="preset">
+              <span class="preset-label">P3</span
+              ><span class="preset-val" data-preset-val="2"></span
+              ><button type="button" data-preset-apply="2">適用</button
+              ><button type="button" data-preset-save="2">保存</button>
+            </div>
+          </div>
+          <div class="row">
+            <button id="btn-cam-reset" type="button" class="ghost">既定値に戻す</button>
+          </div>
+        </div>
         <div class="profile-wrap">
           <svg id="profile" class="profile" aria-label="標高プロファイル"></svg>
         </div>

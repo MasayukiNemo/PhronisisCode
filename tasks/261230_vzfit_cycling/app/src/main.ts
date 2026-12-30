@@ -43,9 +43,20 @@ const els = {
   hudGrade: $('hud-grade'),
   hudTime: $('hud-time'),
   rideSource: $('ride-source'),
+  btnCam: $<HTMLButtonElement>('btn-cam'),
   btnInfo: $<HTMLButtonElement>('btn-info'),
   btnQuit: $<HTMLButtonElement>('btn-quit'),
   modelInfo: $('model-info'),
+  camPanel: $('cam-panel'),
+  camPitch: $<HTMLInputElement>('cam-pitch'),
+  camZoom: $<HTMLInputElement>('cam-zoom'),
+  camLook: $<HTMLInputElement>('cam-look'),
+  camPad: $<HTMLInputElement>('cam-pad'),
+  camPitchVal: $('cam-pitch-val'),
+  camZoomVal: $('cam-zoom-val'),
+  camLookVal: $('cam-look-val'),
+  camPadVal: $('cam-pad-val'),
+  btnCamReset: $<HTMLButtonElement>('btn-cam-reset'),
   profile: document.getElementById('profile') as unknown as SVGSVGElement,
   demoHint: $('demo-hint'),
   resDist: $('res-dist'),
@@ -88,13 +99,85 @@ let lastCamAt = 0;
 let lastHudAt = 0;
 let lastPadCheck = 0;
 let lastPadText = '';
-/** Ride camera tuning (defaults from config; exposed in dev as window.__vz.cam). */
-const cam = {
+interface CamValues {
+  pitch: number;
+  zoom: number;
+  lookAhead: number;
+  topPad: number;
+}
+
+const DEFAULT_CAM: CamValues = {
   pitch: MAP.ridePitch,
   zoom: MAP.rideZoom,
   lookAhead: MAP.lookAheadM,
   topPad: MAP.rideTopPad,
 };
+const FALLBACK_PRESETS: CamValues[] = [
+  { ...DEFAULT_CAM },
+  { pitch: 83, zoom: 20, lookAhead: 4, topPad: 100 },
+  { pitch: 76, zoom: 19.4, lookAhead: 10, topPad: 280 },
+];
+const PRESET_KEY = 'vzfit.camPresets.v1';
+
+/** Ride camera tuning (exposed in dev as window.__vz.cam). */
+const cam: CamValues = { ...DEFAULT_CAM };
+
+function isCamValues(v: unknown): v is CamValues {
+  if (!v || typeof v !== 'object') return false;
+  const c = v as Record<string, unknown>;
+  return ['pitch', 'zoom', 'lookAhead', 'topPad'].every(
+    (k) => typeof c[k] === 'number' && Number.isFinite(c[k]),
+  );
+}
+
+function loadPresets(): CamValues[] {
+  try {
+    const raw = localStorage.getItem(PRESET_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length === 3) {
+        return parsed.map((p, i) => (isCamValues(p) ? p : { ...FALLBACK_PRESETS[i] }));
+      }
+    }
+  } catch {
+    /* ignore malformed storage */
+  }
+  return FALLBACK_PRESETS.map((p) => ({ ...p }));
+}
+
+const presets: CamValues[] = loadPresets();
+
+function camSummary(v: CamValues): string {
+  return `${v.pitch}° / z${v.zoom.toFixed(1)} / ${v.lookAhead}m / pad${v.topPad}`;
+}
+
+function renderPresetRows(): void {
+  document.querySelectorAll<HTMLElement>('[data-preset-val]').forEach((el) => {
+    const i = Number(el.dataset.presetVal);
+    const preset = presets[i];
+    el.textContent = preset ? camSummary(preset) : '';
+  });
+}
+
+function syncCamInputs(): void {
+  els.camPitch.value = String(Math.round(cam.pitch));
+  els.camZoom.value = cam.zoom.toFixed(1);
+  els.camLook.value = String(Math.round(cam.lookAhead));
+  els.camPad.value = String(Math.round(cam.topPad));
+  els.camPitchVal.textContent = `${Math.round(cam.pitch)}°`;
+  els.camZoomVal.textContent = cam.zoom.toFixed(1);
+  els.camLookVal.textContent = `${Math.round(cam.lookAhead)}m`;
+  els.camPadVal.textContent = `${Math.round(cam.topPad)}px`;
+}
+
+function readCamInputs(): void {
+  cam.pitch = Number(els.camPitch.value);
+  cam.zoom = Number(els.camZoom.value);
+  cam.lookAhead = Number(els.camLook.value);
+  cam.topPad = Number(els.camPad.value);
+  syncCamInputs();
+  if (screen === 'ride') updateCamera(true);
+}
 
 const mapView = new MapView($('map'));
 const sensor = new BleCadenceSensor();
@@ -217,6 +300,9 @@ function startRide(): void {
   els.result.classList.add('hidden');
   els.ride.classList.remove('hidden');
   els.modelInfo.classList.add('hidden');
+  els.camPanel.classList.add('hidden');
+  syncCamInputs();
+  renderPresetRows();
   els.demoHint.classList.toggle('hidden', usingBle);
   els.rideSource.textContent = usingBle ? 'CAD70 接続中' : 'デモ走行（↑ / パッドA）';
   els.rideSource.dataset.state = usingBle ? 'connected' : 'idle';
@@ -382,6 +468,54 @@ els.btnRide.addEventListener('click', () => {
 
 els.btnInfo.addEventListener('click', () => {
   els.modelInfo.classList.toggle('hidden');
+  els.camPanel.classList.add('hidden');
+});
+
+els.btnCam.addEventListener('click', () => {
+  const willShow = els.camPanel.classList.contains('hidden');
+  els.camPanel.classList.toggle('hidden');
+  if (willShow) {
+    els.modelInfo.classList.add('hidden');
+    syncCamInputs();
+    renderPresetRows();
+  }
+});
+
+for (const input of [els.camPitch, els.camZoom, els.camLook, els.camPad]) {
+  input.addEventListener('input', () => {
+    readCamInputs();
+  });
+}
+
+document.querySelectorAll<HTMLButtonElement>('[data-preset-apply]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const i = Number(btn.dataset.presetApply);
+    const preset = presets[i];
+    if (!preset) return;
+    Object.assign(cam, preset);
+    syncCamInputs();
+    if (screen === 'ride') updateCamera(true);
+  });
+});
+
+document.querySelectorAll<HTMLButtonElement>('[data-preset-save]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const i = Number(btn.dataset.presetSave);
+    if (!(i >= 0 && i < presets.length)) return;
+    presets[i] = { ...cam };
+    try {
+      localStorage.setItem(PRESET_KEY, JSON.stringify(presets));
+    } catch {
+      /* ignore storage errors */
+    }
+    renderPresetRows();
+  });
+});
+
+els.btnCamReset.addEventListener('click', () => {
+  Object.assign(cam, DEFAULT_CAM);
+  syncCamInputs();
+  if (screen === 'ride') updateCamera(true);
 });
 
 els.btnQuit.addEventListener('click', () => {
@@ -397,6 +531,8 @@ els.btnBack.addEventListener('click', () => {
 });
 
 renderModelInfo();
+syncCamInputs();
+renderPresetRows();
 mapView.setMarkers(start, null);
 els.setupHint.textContent = DEFAULT_HINT;
 if (import.meta.env.DEV) {

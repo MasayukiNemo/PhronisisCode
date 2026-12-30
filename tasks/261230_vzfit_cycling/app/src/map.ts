@@ -55,7 +55,7 @@ export class MapView {
     });
     this.map.on('load', () => {
       this.styleReady = true;
-      this.hideParkingPois();
+      this.polishStyle();
       if (this.pendingRoute) {
         const route = this.pendingRoute;
         this.pendingRoute = null;
@@ -85,10 +85,10 @@ export class MapView {
     }
   }
 
-  /** Remove the blue "P" parking icons from the POI symbol layers. */
-  private hideParkingPois(): void {
+  /** Map polish: hide parking P icons and road-number shields, make 3D buildings solid. */
+  private polishStyle(): void {
     const layers = this.map.getStyle().layers ?? [];
-    const exclude: FilterSpecification = [
+    const excludeParking: FilterSpecification = [
       '!',
       [
         'match',
@@ -105,13 +105,22 @@ export class MapView {
       ],
     ];
     for (const layer of layers) {
-      if (layer.type !== 'symbol' || typeof layer.id !== 'string') continue;
+      if (typeof layer.id !== 'string') continue;
       const sourceLayer = (layer as { 'source-layer'?: string })['source-layer'];
-      if (sourceLayer !== 'poi') continue;
-      const filter = layer.filter
-        ? (['all', layer.filter, exclude] as FilterSpecification)
-        : exclude;
-      this.map.setFilter(layer.id, filter);
+      if (layer.type === 'symbol' && sourceLayer === 'poi') {
+        const filter = layer.filter
+          ? (['all', layer.filter, excludeParking] as FilterSpecification)
+          : excludeParking;
+        this.map.setFilter(layer.id, filter);
+      }
+      // Road number shields ("30", "221" ...) clutter the ride view.
+      if (layer.type === 'symbol' && /shield/i.test(layer.id)) {
+        this.map.setLayoutProperty(layer.id, 'visibility', 'none');
+      }
+      // Liberty style uses 0.8 extrusion opacity, which makes distant buildings look ghosted.
+      if (layer.type === 'fill-extrusion') {
+        this.map.setPaintProperty(layer.id, 'fill-extrusion-opacity', 1);
+      }
     }
   }
 
