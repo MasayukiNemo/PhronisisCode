@@ -33,12 +33,16 @@ function parseElevation(coords: unknown): TrackPoint[] {
   return points;
 }
 
-/** fetch with an overall timeout and optional caller abort signal. */
-async function fetchWithTimeout(
+/**
+ * Fetch + handler (including reading the response body) with an overall timeout and optional
+ * caller abort signal. The timer and abort listener stay active until the handler finishes.
+ */
+async function fetchJsonWithTimeout<T>(
   url: string,
+  handler: (res: Response) => Promise<T>,
   signal?: AbortSignal,
   timeoutMs = FETCH_TIMEOUT_MS,
-): Promise<Response> {
+): Promise<T> {
   const controller = new AbortController();
   const onAbort = () => controller.abort(signal?.reason);
   if (signal) {
@@ -50,7 +54,8 @@ async function fetchWithTimeout(
     timeoutMs,
   );
   try {
-    return await fetch(url, { signal: controller.signal });
+    const res = await fetch(url, { signal: controller.signal });
+    return await handler(res);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
@@ -69,22 +74,27 @@ export async function fetchBrouterRoute(
   const url =
     `${ROUTING.brouterUrl}?lonlats=${lonlats}` +
     `&profile=${ROUTING.profile}&alternativeidx=0&format=geojson`;
-  let res: Response;
+  let json: unknown;
   try {
-    res = await fetchWithTimeout(url, signal);
+    json = await fetchJsonWithTimeout(
+      url,
+      async (res) => {
+        if (!res.ok) throw new RoutingError(`BRouter HTTP ${res.status}`);
+        try {
+          return (await res.json()) as unknown;
+        } catch {
+          throw new RoutingError('BRouter の応答を解釈できません');
+        }
+      },
+      signal,
+    );
   } catch (e) {
     if (isAbortError(e)) throw e;
+    if (e instanceof RoutingError) throw e;
     if (e instanceof DOMException && e.name === 'TimeoutError') {
       throw new RoutingError('BRouter が応答しません（タイムアウト）');
     }
     throw new RoutingError('BRouter に接続できません');
-  }
-  if (!res.ok) throw new RoutingError(`BRouter HTTP ${res.status}`);
-  let json: unknown;
-  try {
-    json = await res.json();
-  } catch {
-    throw new RoutingError('BRouter の応答を解釈できません');
   }
   const payload = json as {
     features?: Array<{ geometry?: { coordinates?: unknown }; properties?: Record<string, unknown> }>;
@@ -202,18 +212,24 @@ interface SeedFeature {
 }
 
 export async function loadSeedRoute(signal?: AbortSignal): Promise<RouteData> {
-  let res: Response;
+  let json: SeedFeature & { features?: SeedFeature[] };
   try {
-    res = await fetchWithTimeout(ROUTING.seedUrl, signal);
+    json = await fetchJsonWithTimeout(
+      ROUTING.seedUrl,
+      async (res) => {
+        if (!res.ok) throw new RoutingError(`サンプルコースを読み込めません (${res.status})`);
+        return (await res.json()) as SeedFeature & { features?: SeedFeature[] };
+      },
+      signal,
+    );
   } catch (e) {
     if (isAbortError(e)) throw e;
+    if (e instanceof RoutingError) throw e;
     if (e instanceof DOMException && e.name === 'TimeoutError') {
       throw new RoutingError('サンプルコースの読み込みがタイムアウトしました');
     }
     throw new RoutingError('サンプルコースを読み込めません');
   }
-  if (!res.ok) throw new RoutingError(`サンプルコースを読み込めません (${res.status})`);
-  const json = (await res.json()) as SeedFeature & { features?: SeedFeature[] };
   const feature: SeedFeature = json.features?.[0] ?? json;
   const points = parseElevation(feature.geometry?.coordinates);
   const route = buildRoute(points, 'seed', feature.properties?.name ?? 'サンプルコース');

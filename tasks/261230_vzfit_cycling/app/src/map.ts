@@ -42,7 +42,7 @@ export class MapView {
   private clickHandler: ((p: LonLat) => void) | null = null;
   private clickEnabled = true;
   private extrusionLayerIds: string[] = [];
-  private pendingBuildingScale: number | null = null;
+  private requestedBuildingScale: number | null = null;
   private appliedBuildingScale: number | null = null;
   private lastPaddingTop = -1;
 
@@ -61,10 +61,8 @@ export class MapView {
     this.map.on('load', () => {
       this.styleReady = true;
       this.polishStyle();
-      if (this.pendingBuildingScale !== null) {
-        const pending = this.pendingBuildingScale;
-        this.pendingBuildingScale = null;
-        this.applyBuildingScale(pending);
+      if (this.requestedBuildingScale !== null) {
+        this.applyBuildingScale(this.requestedBuildingScale);
       }
       if (this.pendingRoute) {
         const route = this.pendingRoute;
@@ -110,6 +108,7 @@ export class MapView {
   private polishStyle(): void {
     const layers = this.map.getStyle().layers ?? [];
     this.extrusionLayerIds = [];
+    this.appliedBuildingScale = null;
     const excludeParking: FilterSpecification = [
       '!',
       [
@@ -150,10 +149,8 @@ export class MapView {
   /** Scale (or hide, when 0) 3D building heights so foreground blocks occlude less. */
   setBuildingScale(scale: number): void {
     const s = Math.max(0, Math.min(1, scale));
-    if (!this.styleReady) {
-      this.pendingBuildingScale = s;
-      return;
-    }
+    this.requestedBuildingScale = s;
+    if (!this.styleReady) return;
     this.applyBuildingScale(s);
   }
 

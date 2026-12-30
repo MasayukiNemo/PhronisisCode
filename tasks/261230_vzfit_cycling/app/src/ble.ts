@@ -73,6 +73,10 @@ export class BleCadenceSensor implements CadenceSource {
     return this.remembered?.name || '';
   }
 
+  get hasRememberedDevice(): boolean {
+    return this.remembered !== null;
+  }
+
   private setState(state: SensorState, detail: string): void {
     if (this.state === state && this.detail === detail) return;
     this.state = state;
@@ -149,9 +153,7 @@ export class BleCadenceSensor implements CadenceSource {
     } catch (e) {
       if (token !== this.loopToken) return;
       const msg = e instanceof Error ? e.message : String(e);
-      const cancelled =
-        (e instanceof DOMException && e.name === 'NotFoundError' && /cancel/i.test(msg)) ||
-        /cancel/i.test(msg);
+      const cancelled = /cancel/i.test(msg);
       this.setState(
         cancelled ? 'idle' : 'error',
         cancelled
@@ -270,6 +272,8 @@ export class BleCadenceSensor implements CadenceSource {
         this.characteristic = null;
       }
       if (token === this.loopToken && device.gatt?.connected) {
+        // Do not let our own cleanup fire onDisconnected and restart the loop.
+        device.removeEventListener('gattserverdisconnected', this.onDisconnected);
         try {
           device.gatt.disconnect();
         } catch {
@@ -295,6 +299,7 @@ export class BleCadenceSensor implements CadenceSource {
   };
 
   private readonly onDisconnected = (): void => {
+    if (this.state !== 'connected') return;
     this.characteristic?.removeEventListener('characteristicvaluechanged', this.onValue);
     this.characteristic = null;
     this.lastRpm = 0;
@@ -325,8 +330,8 @@ export class BleCadenceSensor implements CadenceSource {
         this.characteristic = null;
       }
       const device = this.knownDevice;
+      device?.removeEventListener('gattserverdisconnected', this.onDisconnected);
       if (device?.gatt?.connected) {
-        device.removeEventListener('gattserverdisconnected', this.onDisconnected);
         try {
           device.gatt.disconnect();
         } catch {

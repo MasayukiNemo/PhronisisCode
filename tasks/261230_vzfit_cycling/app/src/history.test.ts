@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   entryToRoute,
   historyDistanceM,
   MAX_HISTORY,
   parseHistory,
+  saveHistory,
   toHistoryEntry,
   upsertHistory,
   type HistoryEntry,
@@ -85,5 +86,41 @@ describe('history', () => {
     expect(parseHistory(null)).toEqual([]);
     expect(parseHistory('not json')).toEqual([]);
     expect(parseHistory('{"a":1}')).toEqual([]);
+  });
+
+  it('drops out-of-range coordinates while parsing', () => {
+    const entry = toHistoryEntry({ route: fakeRoute(), start: START, end: END }, 10);
+    entry.points[0] = { lon: 999, lat: 35.12, ele: 10 };
+    const parsed = parseHistory(JSON.stringify([entry]));
+    expect(parsed.length).toBe(1);
+    expect(parsed[0].points.length).toBe(entry.points.length - 1);
+    expect(parsed[0].points.every((p) => Math.abs(p.lon) <= 180)).toBe(true);
+  });
+
+  it('drops the oldest entries when localStorage quota is exceeded', () => {
+    const e1 = toHistoryEntry({ route: fakeRoute(), start: START, end: END }, 1);
+    const e2 = toHistoryEntry({ route: fakeRoute(0.01), start: START, end: END }, 2);
+    const e3 = toHistoryEntry({ route: fakeRoute(0.02), start: START, end: END }, 3);
+    let calls = 0;
+    vi.stubGlobal('localStorage', {
+      setItem: () => {
+        calls++;
+        if (calls === 1) throw new DOMException('quota', 'QuotaExceededError');
+      },
+    });
+    const saved = saveHistory([e3, e2, e1]);
+    expect(saved?.length).toBe(2);
+    expect(saved?.[0].id).toBe(e3.id);
+    vi.unstubAllGlobals();
+  });
+
+  it('returns null when nothing can be stored', () => {
+    vi.stubGlobal('localStorage', {
+      setItem: () => {
+        throw new DOMException('quota', 'QuotaExceededError');
+      },
+    });
+    expect(saveHistory([])).toBeNull();
+    vi.unstubAllGlobals();
   });
 });

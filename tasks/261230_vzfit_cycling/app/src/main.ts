@@ -461,6 +461,9 @@ function loadHistoryEntry(entry: HistoryEntry): void {
 }
 
 let lastMiniAt = 0;
+let rideBleNotice: string | null = null;
+const MERCATOR_M_PER_PX_Z0 = 78271.543;
+const LOOKAHEAD_SCREEN_FRACTION = 0.28;
 
 function syncMiniVisibility(): void {
   const r = route;
@@ -642,9 +645,10 @@ function startRide(): void {
   syncCamInputs();
   renderPresetRows();
   els.demoHint.classList.remove('hidden');
-  els.rideSource.textContent = sensor.connected ? 'CAD70 接続中' : 'デモ走行（↑ / パッドA）';
-  els.rideSource.dataset.state = sensor.connected ? 'connected' : 'idle';
+  rideBleNotice = null;
+  updateRideSourceDisplay();
   refreshRideBleButton();
+  syncBlePanels();
 
   mapView.enterRide(route);
   minimap.setRoute(route);
@@ -684,8 +688,8 @@ function updateCamera(): void {
   // At very high zoom, a large look-ahead would push the rider marker off screen.
   // Clamp the effective look-ahead so the rider stays visible above the profile bar.
   const metersPerPx =
-    (156543.03392 * Math.cos((pos.lat * Math.PI) / 180)) / Math.pow(2, camNow.zoom);
-  const maxLookAhead = Math.max(0.2, window.innerHeight * 0.28 * metersPerPx);
+    (MERCATOR_M_PER_PX_Z0 * Math.cos((pos.lat * Math.PI) / 180)) / Math.pow(2, camNow.zoom);
+  const maxLookAhead = Math.max(0.2, window.innerHeight * LOOKAHEAD_SCREEN_FRACTION * metersPerPx);
   const effectiveLook = Math.min(camNow.lookAhead, maxLookAhead);
   const look = sampleAt(route, Math.min(route.total, engine.s + effectiveLook));
   mapView.updateRide(pos, pos.heading, look, camNow.pitch, camNow.zoom, camNow.topPad);
@@ -719,16 +723,19 @@ function finishRide(): void {
   els.setup.classList.add('hidden');
   els.result.classList.remove('hidden');
   syncMiniVisibility();
+  syncBlePanels();
 }
 
 function backToSetup(): void {
   screen = 'setup';
+  rideBleNotice = null;
   disposeDemoSource();
   els.ride.classList.add('hidden');
   els.result.classList.add('hidden');
   els.setup.classList.remove('hidden');
   mapView.leaveRide();
   syncMiniVisibility();
+  syncBlePanels();
   if (route) {
     if (start) mapView.setMarkers(start, end);
     mapView.drawRoute(route);
@@ -769,6 +776,8 @@ function updatePadStatus(): void {
           : 'CAD70 接続済み: ペダルを回すとケイデンスが入ります';
     } else if (sensor.state === 'connecting') {
       hint = 'CAD70 再接続待機中: ペダルを回して起こして';
+    } else if (rideBleNotice) {
+      hint = rideBleNotice;
     } else if (demoSource && demoSource.currentMode === 'hold') {
       hint = `長押し入力: ${Math.round(demoSource.currentRpm)}rpm`;
     } else if (demoSource && demoSource.currentMode === 'tap') {
@@ -817,12 +826,39 @@ function frame(now: number): void {
 
 function refreshRideBleButton(): void {
   const btn = els.btnRideBle;
-  const relevant = sensor.connected || sensor.state === 'connecting' || !!sensor.rememberedName;
+  const relevant =
+    sensor.connected || sensor.state === 'connecting' || sensor.hasRememberedDevice;
   btn.classList.toggle('hidden', !relevant);
   if (!relevant) return;
   if (sensor.connected) btn.textContent = 'CAD70切断';
   else if (sensor.state === 'connecting') btn.textContent = '待機停止';
   else btn.textContent = 'CAD70再接続';
+}
+
+function updateRideSourceDisplay(): void {
+  if (screen !== 'ride') return;
+  if (sensor.connected) {
+    els.rideSource.textContent = 'CAD70 接続中';
+    els.rideSource.dataset.state = 'connected';
+  } else if (sensor.state === 'connecting') {
+    els.rideSource.textContent = 'CAD70 再接続待機中...';
+    els.rideSource.dataset.state = 'connecting';
+  } else {
+    els.rideSource.textContent = 'デモ走行（↑ / パッドA）';
+    els.rideSource.dataset.state = 'idle';
+  }
+}
+
+function syncBlePanels(): void {
+  if (sensor.state === 'connected') {
+    els.bleGuide.classList.add('hidden');
+    els.bleWait.classList.add('hidden');
+  } else if (sensor.state === 'connecting') {
+    els.bleGuide.classList.add('hidden');
+    els.bleWait.classList.toggle('hidden', screen !== 'setup');
+  } else {
+    els.bleWait.classList.add('hidden');
+  }
 }
 
 sensor.onState = (state: SensorState, detail: string) => {
@@ -831,38 +867,28 @@ sensor.onState = (state: SensorState, detail: string) => {
   els.btnConnect.textContent =
     state === 'connected' ? 'CAD70を切断' : state === 'connecting' ? '待機中...' : 'CAD70を接続';
   els.btnConnect.disabled = state === 'connecting';
-  if (state === 'connected') {
-    els.bleGuide.classList.add('hidden');
-    els.bleWait.classList.add('hidden');
-  } else if (state === 'connecting') {
-    els.bleGuide.classList.add('hidden');
-    if (screen === 'setup') els.bleWait.classList.remove('hidden');
-  } else {
-    els.bleWait.classList.add('hidden');
-  }
+  if (state === 'connected' || state === 'connecting') rideBleNotice = null;
+  syncBlePanels();
   refreshRideBleButton();
-  if (screen === 'ride') {
-    if (state === 'connected') {
-      els.rideSource.textContent = 'CAD70 接続中';
-      els.rideSource.dataset.state = 'connected';
-    } else if (state === 'connecting') {
-      els.rideSource.textContent = 'CAD70 再接続待機中...';
-      els.rideSource.dataset.state = 'connecting';
-    } else {
-      els.rideSource.textContent = 'デモ走行（↑ / パッドA）';
-      els.rideSource.dataset.state = 'idle';
-    }
-  }
+  updateRideSourceDisplay();
 };
 
 els.btnRideBle.addEventListener('click', () => {
   if (sensor.connected) {
     sensor.disconnect();
-  } else if (sensor.state === 'connecting') {
-    sensor.cancelWait();
-  } else {
-    void sensor.startWait();
+    return;
   }
+  if (sensor.state === 'connecting') {
+    sensor.cancelWait();
+    return;
+  }
+  void (async () => {
+    const mode = await sensor.startWait();
+    if (mode === 'pair') {
+      rideBleNotice = 'CAD70を再接続するには設定画面の「CAD70を接続」から選び直してください';
+      els.demoHint.textContent = rideBleNotice;
+    }
+  })();
 });
 
 els.btnSeed.addEventListener('click', () => {
@@ -1070,4 +1096,7 @@ els.setupHint.textContent = DEFAULT_HINT;
 if (import.meta.env.DEV) {
   (window as unknown as { __vz?: unknown }).__vz = { map: mapView.map, mapView, cam, camNow };
 }
+window.addEventListener('pagehide', () => {
+  sensor.dispose();
+});
 requestAnimationFrame(frame);
