@@ -63,7 +63,8 @@ Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Blu
 - `public/seed/nagoya.json`: 上記 BRouter で生成した固定シード（田辺通四丁目〜熱田神宮 約5.0km）。始点は田辺通四丁目17番地付近（136.9468, 35.1245。住所代表点 136.947083, 35.12455 だと BRouter が開始直後にUターンするため約25m西へ調整）
 - 地図から駐車場の「P」アイコンと道路番号シールド（「30」等）を非表示（POI シンボルレイヤーの filter に parking 系クラス除外、shield レイヤーは visibility none）
 - 3D建物は liberty 既定の `fill-extrusion-opacity: 0.8` を 1 に変更して不透過で描画（遠景の半透過を解消）
-- 視点調整パネル: pitch 60〜85、zoom 17.5〜20.5、先読み 0〜30m、上余白 0〜500px。プリセット初期値 P1=81°/19.8/6m/200px、P2=83°/20.0/4m/100px、P3=76°/19.4/10m/280px。保存先は localStorage `vzfit.camPresets.v1`
+- 視点調整パネル: pitch 60〜89、zoom 17.5〜25、先読み 0〜40m、上余白 0〜600px。建物は 通常 / 低い（高さ×0.35）/ なし を切替。プリセット初期値 P1=81°/19.8/6m/200px/建物通常、P2=85°/20.5/4m/100px/建物低い、P3=76°/19.4/10m/280px/建物通常。保存先は localStorage `vzfit.camPresets.v1`（building フィールド。旧プリセットは building=1 として読込）
+- MapLibre の上限は maxPitch 89 / maxZoom 25。OpenFreeMap のベクタタイルは z14 までなので zoom 21 を超えるとオーバーズームで地図が粗くぼやける（建物の近接確認用）
 - 地図タイル・ルート API は無料・API キー不要。公開アプリ化する場合は各サービスの利用規約と帰属表示を確認する
 
 ## 既知の制限（骨格段階）

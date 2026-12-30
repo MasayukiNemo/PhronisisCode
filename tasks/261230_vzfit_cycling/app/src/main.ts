@@ -104,6 +104,8 @@ interface CamValues {
   zoom: number;
   lookAhead: number;
   topPad: number;
+  /** 1 = normal buildings, 0.35 = low, 0 = hidden (to keep the way ahead visible) */
+  building: number;
 }
 
 const DEFAULT_CAM: CamValues = {
@@ -111,23 +113,43 @@ const DEFAULT_CAM: CamValues = {
   zoom: MAP.rideZoom,
   lookAhead: MAP.lookAheadM,
   topPad: MAP.rideTopPad,
+  building: 1,
 };
 const FALLBACK_PRESETS: CamValues[] = [
   { ...DEFAULT_CAM },
-  { pitch: 83, zoom: 20, lookAhead: 4, topPad: 100 },
-  { pitch: 76, zoom: 19.4, lookAhead: 10, topPad: 280 },
+  { pitch: 85, zoom: 20.5, lookAhead: 4, topPad: 100, building: 0.35 },
+  { pitch: 76, zoom: 19.4, lookAhead: 10, topPad: 280, building: 1 },
 ];
 const PRESET_KEY = 'vzfit.camPresets.v1';
 
 /** Ride camera tuning (exposed in dev as window.__vz.cam). */
 const cam: CamValues = { ...DEFAULT_CAM };
 
-function isCamValues(v: unknown): v is CamValues {
-  if (!v || typeof v !== 'object') return false;
-  const c = v as Record<string, unknown>;
-  return ['pitch', 'zoom', 'lookAhead', 'topPad'].every(
-    (k) => typeof c[k] === 'number' && Number.isFinite(c[k]),
-  );
+function numOr(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+function clampNumber(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function normalizeBuilding(v: unknown): number {
+  const n = numOr(v, 1);
+  if (n <= 0) return 0;
+  if (n < 1) return 0.35;
+  return 1;
+}
+
+function normalizePreset(p: unknown, fallback: CamValues): CamValues {
+  if (!p || typeof p !== 'object') return { ...fallback };
+  const c = p as Record<string, unknown>;
+  return {
+    pitch: clampNumber(numOr(c.pitch, fallback.pitch), 0, 89),
+    zoom: clampNumber(numOr(c.zoom, fallback.zoom), 1, 25),
+    lookAhead: clampNumber(numOr(c.lookAhead, fallback.lookAhead), 0, 80),
+    topPad: clampNumber(numOr(c.topPad, fallback.topPad), 0, 900),
+    building: normalizeBuilding(c.building),
+  };
 }
 
 function loadPresets(): CamValues[] {
@@ -136,7 +158,7 @@ function loadPresets(): CamValues[] {
     if (raw) {
       const parsed: unknown = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length === 3) {
-        return parsed.map((p, i) => (isCamValues(p) ? p : { ...FALLBACK_PRESETS[i] }));
+        return parsed.map((p, i) => normalizePreset(p, FALLBACK_PRESETS[i]));
       }
     }
   } catch {
@@ -147,8 +169,24 @@ function loadPresets(): CamValues[] {
 
 const presets: CamValues[] = loadPresets();
 
+function buildingLabel(v: number): string {
+  return v <= 0 ? '建物なし' : v < 1 ? '建物低' : '建物通常';
+}
+
 function camSummary(v: CamValues): string {
-  return `${v.pitch}° / z${v.zoom.toFixed(1)} / ${v.lookAhead}m / pad${v.topPad}`;
+  return `${v.pitch}° z${v.zoom.toFixed(1)} ${v.lookAhead}m ${v.topPad}px ${buildingLabel(v.building)}`;
+}
+
+const buildingButtons = Array.from(
+  document.querySelectorAll<HTMLButtonElement>('[data-building]'),
+);
+
+function applyBuilding(): void {
+  mapView.setBuildingScale(cam.building);
+  for (const btn of buildingButtons) {
+    const v = Number(btn.dataset.building);
+    btn.classList.toggle('active', Math.abs(v - normalizeBuilding(cam.building)) < 0.001);
+  }
 }
 
 function renderPresetRows(): void {
@@ -478,6 +516,7 @@ els.btnCam.addEventListener('click', () => {
     els.modelInfo.classList.add('hidden');
     syncCamInputs();
     renderPresetRows();
+    applyBuilding();
   }
 });
 
@@ -494,9 +533,17 @@ document.querySelectorAll<HTMLButtonElement>('[data-preset-apply]').forEach((btn
     if (!preset) return;
     Object.assign(cam, preset);
     syncCamInputs();
+    applyBuilding();
     if (screen === 'ride') updateCamera(true);
   });
 });
+
+for (const btn of buildingButtons) {
+  btn.addEventListener('click', () => {
+    cam.building = Number(btn.dataset.building);
+    applyBuilding();
+  });
+}
 
 document.querySelectorAll<HTMLButtonElement>('[data-preset-save]').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -515,6 +562,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-preset-save]').forEach((btn)
 els.btnCamReset.addEventListener('click', () => {
   Object.assign(cam, DEFAULT_CAM);
   syncCamInputs();
+  applyBuilding();
   if (screen === 'ride') updateCamera(true);
 });
 
@@ -533,6 +581,7 @@ els.btnBack.addEventListener('click', () => {
 renderModelInfo();
 syncCamInputs();
 renderPresetRows();
+applyBuilding();
 mapView.setMarkers(start, null);
 els.setupHint.textContent = DEFAULT_HINT;
 if (import.meta.env.DEV) {

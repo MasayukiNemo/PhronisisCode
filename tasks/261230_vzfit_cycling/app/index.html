@@ -65,28 +65,34 @@
           <h3>視点調整（3つまでプリセット保存）</h3>
           <label class="slider"
             ><span>傾き pitch</span
-            ><input id="cam-pitch" type="range" min="60" max="85" step="1" /><output
+            ><input id="cam-pitch" type="range" min="60" max="89" step="1" /><output
               id="cam-pitch-val"
             ></output
           ></label>
           <label class="slider"
             ><span>ズーム zoom</span
-            ><input id="cam-zoom" type="range" min="17.5" max="20.5" step="0.1" /><output
+            ><input id="cam-zoom" type="range" min="17.5" max="25" step="0.1" /><output
               id="cam-zoom-val"
             ></output
           ></label>
           <label class="slider"
             ><span>先読み m</span
-            ><input id="cam-look" type="range" min="0" max="30" step="1" /><output
+            ><input id="cam-look" type="range" min="0" max="40" step="1" /><output
               id="cam-look-val"
             ></output
           ></label>
           <label class="slider"
             ><span>上余白 px</span
-            ><input id="cam-pad" type="range" min="0" max="500" step="10" /><output
+            ><input id="cam-pad" type="range" min="0" max="600" step="10" /><output
               id="cam-pad-val"
             ></output
           ></label>
+          <div class="seg-row">
+            <span>建物</span>
+            <button type="button" data-building="1">通常</button>
+            <button type="button" data-building="0.35">低い</button>
+            <button type="button" data-building="0">なし</button>
+          </div>
           <div class="presets">
             <div class="preset">
               <span class="preset-label">P1</span

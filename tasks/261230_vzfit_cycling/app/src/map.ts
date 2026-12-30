@@ -50,7 +50,8 @@ export class MapView {
       zoom: MAP.initialZoom,
       pitch: 0,
       bearing: 0,
-      maxPitch: 85,
+      maxPitch: 89,
+      maxZoom: 25,
       attributionControl: { compact: true },
     });
     this.map.on('load', () => {
@@ -120,6 +121,31 @@ export class MapView {
       // Liberty style uses 0.8 extrusion opacity, which makes distant buildings look ghosted.
       if (layer.type === 'fill-extrusion') {
         this.map.setPaintProperty(layer.id, 'fill-extrusion-opacity', 1);
+      }
+    }
+  }
+
+  /** Scale (or hide, when 0) 3D building heights so foreground blocks occlude less. */
+  setBuildingScale(scale: number): void {
+    if (!this.styleReady) return;
+    const s = Math.max(0, Math.min(1, scale));
+    const layers = this.map.getStyle().layers ?? [];
+    for (const layer of layers) {
+      if (layer.type !== 'fill-extrusion' || typeof layer.id !== 'string') continue;
+      if (s <= 0) {
+        this.map.setLayoutProperty(layer.id, 'visibility', 'none');
+      } else {
+        this.map.setLayoutProperty(layer.id, 'visibility', 'visible');
+        this.map.setPaintProperty(layer.id, 'fill-extrusion-height', [
+          '*',
+          ['get', 'render_height'],
+          s,
+        ]);
+        this.map.setPaintProperty(layer.id, 'fill-extrusion-base', [
+          '*',
+          ['get', 'render_min_height'],
+          s,
+        ]);
       }
     }
   }
