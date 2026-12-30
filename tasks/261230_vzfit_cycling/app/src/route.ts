@@ -129,15 +129,28 @@ export function gradeAt(
   return Math.max(-clamp, Math.min(clamp, grade));
 }
 
+export interface StartUturnAnalysis {
+  uturn: boolean;
+  /** Index of the closest approach back toward the start (valid when uturn is true). */
+  rejoinIndex: number;
+}
+
 /**
- * True when the route leaves the start and comes back near it within the first ~200 m
- * (the kind of start U-turn BRouter sometimes produces when snapping the start point).
+ * Shared detector for a start U-turn: the path goes more than awayM from the start
+ * and then comes back within returnM of it within maxTravelM.
  */
-export function hasStartUturn(points: TrackPoint[], maxTravelM = 200): boolean {
-  if (points.length < 3) return false;
+export function analyzeStartUturn(
+  points: TrackPoint[],
+  maxTravelM = 200,
+  awayM = 35,
+  returnM = 25,
+): StartUturnAnalysis {
+  if (points.length < 3) return { uturn: false, rejoinIndex: -1 };
   const start = points[0];
   let travelled = 0;
   let wentAway = false;
+  let bestIdx = -1;
+  let bestDist = Infinity;
   let prev = start;
   for (let i = 1; i < points.length; i++) {
     const cur = points[i];
@@ -145,10 +158,22 @@ export function hasStartUturn(points: TrackPoint[], maxTravelM = 200): boolean {
     prev = cur;
     if (travelled > maxTravelM) break;
     const dStart = haversine(start.lon, start.lat, cur.lon, cur.lat);
-    if (dStart > 35) wentAway = true;
-    if (wentAway && dStart < 25) return true;
+    if (dStart > awayM) wentAway = true;
+    if (wentAway && dStart < bestDist) {
+      bestDist = dStart;
+      bestIdx = i;
+    }
   }
-  return false;
+  const uturn = bestIdx >= 0 && bestDist < returnM;
+  return { uturn, rejoinIndex: uturn ? bestIdx : -1 };
+}
+
+/**
+ * True when the route leaves the start and comes back near it within the first ~200 m
+ * (the kind of start U-turn BRouter sometimes produces when snapping the start point).
+ */
+export function hasStartUturn(points: TrackPoint[], maxTravelM = 200): boolean {
+  return analyzeStartUturn(points, maxTravelM).uturn;
 }
 
 export function routeHasElevation(route: RouteData): boolean {

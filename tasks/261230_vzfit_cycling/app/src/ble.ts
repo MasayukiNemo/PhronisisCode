@@ -5,6 +5,9 @@ import type { CadenceSource } from './sensors';
 export type SensorState = 'idle' | 'connecting' | 'connected' | 'disconnected' | 'error';
 
 const REMEMBER_KEY = 'vzfit.cad70.v1';
+const BASE_RETRY_MS = 1000;
+const MAX_RETRY_MS = 5000;
+const MAX_HIDDEN_RETRY_MS = 10000;
 
 interface RememberedDevice {
   id: string;
@@ -33,6 +36,10 @@ function writeRememberedDevice(device: BluetoothDevice): void {
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isPermanentConnectError(e: unknown): boolean {
+  return e instanceof DOMException && (e.name === 'SecurityError' || e.name === 'NotFoundError');
 }
 
 /**
@@ -107,14 +114,19 @@ export class BleCadenceSensor implements CadenceSource {
       this.setState('error', 'このブラウザはWeb Bluetooth非対応です（Chrome/Edge推奨）');
       return 'unsupported';
     }
+    if (this.state === 'connected') return 'waiting';
+    if (this.state === 'connecting' && this.autoReconnect) return 'waiting';
+    // Reserve the generation before any await so concurrent calls cannot start two loops.
+    const token = ++this.loopToken;
+    this.autoReconnect = true;
     const device = await this.resolveKnownDevice();
+    if (token !== this.loopToken) return 'waiting';
     if (!device) {
+      this.autoReconnect = false;
       this.setState('idle', '未接続（初回はデバイス選択が必要）');
       return 'pair';
     }
     this.knownDevice = device;
-    this.autoReconnect = true;
-    const token = ++this.loopToken;
     void this.reconnectLoop(device, token);
     return 'waiting';
   }
@@ -126,6 +138,7 @@ export class BleCadenceSensor implements CadenceSource {
       return;
     }
     const token = ++this.loopToken;
+    this.autoReconnect = false;
     this.setState('connecting', 'デバイスを選んでください（ペダルを回し続けて起こす）');
     let device: BluetoothDevice;
     try {
@@ -136,7 +149,9 @@ export class BleCadenceSensor implements CadenceSource {
     } catch (e) {
       if (token !== this.loopToken) return;
       const msg = e instanceof Error ? e.message : String(e);
-      const cancelled = /cancel/i.test(msg);
+      const cancelled =
+        (e instanceof DOMException && e.name === 'NotFoundError' && /cancel/i.test(msg)) ||
+        /cancel/i.test(msg);
       this.setState(
         cancelled ? 'idle' : 'error',
         cancelled
@@ -150,11 +165,16 @@ export class BleCadenceSensor implements CadenceSource {
     this.autoReconnect = true;
     try {
       await this.attach(device, token);
-    } catch {
-      // Selected but not reachable right now (likely asleep again) -> wait for it to wake.
-      if (token === this.loopToken && this.autoReconnect && this.state !== 'connected') {
-        void this.reconnectLoop(device, token);
+    } catch (e) {
+      if (token !== this.loopToken) return;
+      if (isPermanentConnectError(e)) {
+        this.autoReconnect = false;
+        const msg = e instanceof Error ? e.message : 'エラー';
+        this.setState('error', `接続できません: ${msg}。CAD70を選び直してください`);
+        return;
       }
+      // Selected but not reachable right now (likely asleep again) -> wait for it to wake.
+      void this.reconnectLoop(device, token);
     }
   }
 
@@ -170,40 +190,94 @@ export class BleCadenceSensor implements CadenceSource {
       try {
         await this.attach(device, token);
         return;
-      } catch {
+      } catch (e) {
+        if (token !== this.loopToken || !this.autoReconnect) return;
+        if (isPermanentConnectError(e)) {
+          this.autoReconnect = false;
+          const msg = e instanceof Error ? e.message : 'エラー';
+          this.setState('error', `再接続できません: ${msg}。デバイスを選び直してください`);
+          return;
+        }
         attempt++;
-        await sleepMs(1000);
+        const base = Math.min(MAX_RETRY_MS, BASE_RETRY_MS + (attempt - 1) * 500);
+        const delay = document.hidden ? Math.min(MAX_HIDDEN_RETRY_MS, base * 2) : base;
+        await sleepMs(delay);
+      }
+    }
+  }
+
+  private cleanupOrphan(device: BluetoothDevice): void {
+    if (
+      !this.autoReconnect &&
+      !this.characteristic &&
+      this.state === 'idle' &&
+      device.gatt?.connected
+    ) {
+      try {
+        device.gatt.disconnect();
+      } catch {
+        /* ignore */
       }
     }
   }
 
   private async attach(device: BluetoothDevice, token: number): Promise<void> {
-    const server = await device.gatt?.connect();
-    if (!server) throw new Error('GATT接続に失敗しました');
-    const service = await server.getPrimaryService(CSC.service);
-    const characteristic = await service.getCharacteristic(CSC.measurement);
-    if (token !== this.loopToken) {
-      if (device.gatt?.connected) device.gatt.disconnect();
-      return;
+    let characteristic: BluetoothRemoteGATTCharacteristic | null = null;
+    try {
+      const server = await device.gatt?.connect();
+      if (!server) throw new Error('GATT接続に失敗しました');
+      if (token !== this.loopToken) {
+        this.cleanupOrphan(device);
+        return;
+      }
+      const service = await server.getPrimaryService(CSC.service);
+      const ch = await service.getCharacteristic(CSC.measurement);
+      if (token !== this.loopToken) {
+        this.cleanupOrphan(device);
+        return;
+      }
+      characteristic = ch;
+      if (this.characteristic && this.characteristic !== ch) {
+        this.characteristic.removeEventListener('characteristicvaluechanged', this.onValue);
+      }
+      this.characteristic = ch;
+      ch.addEventListener('characteristicvaluechanged', this.onValue);
+      this.calc.reset();
+      this.lastNotify = 0;
+      this.lastRpm = 0;
+      await ch.startNotifications();
+      if (token !== this.loopToken) {
+        if (this.characteristic === ch) {
+          ch.removeEventListener('characteristicvaluechanged', this.onValue);
+          this.characteristic = null;
+        }
+        this.cleanupOrphan(device);
+        return;
+      }
+      device.removeEventListener('gattserverdisconnected', this.onDisconnected);
+      device.addEventListener('gattserverdisconnected', this.onDisconnected);
+      this.device = device;
+      this.knownDevice = device;
+      this.remembered = { id: device.id, name: device.name ?? '' };
+      writeRememberedDevice(device);
+      this.setState(
+        'connected',
+        `接続済み: ${device.name ?? 'センサー'}（ペダルを回すとケイデンスが入る）`,
+      );
+    } catch (e) {
+      if (characteristic && this.characteristic === characteristic) {
+        characteristic.removeEventListener('characteristicvaluechanged', this.onValue);
+        this.characteristic = null;
+      }
+      if (token === this.loopToken && device.gatt?.connected) {
+        try {
+          device.gatt.disconnect();
+        } catch {
+          /* ignore */
+        }
+      }
+      throw e;
     }
-    this.characteristic?.removeEventListener('characteristicvaluechanged', this.onValue);
-    this.characteristic = characteristic;
-    characteristic.addEventListener('characteristicvaluechanged', this.onValue);
-    this.calc.reset();
-    this.lastNotify = 0;
-    this.lastRpm = 0;
-    await characteristic.startNotifications();
-    device.removeEventListener('gattserverdisconnected', this.onDisconnected);
-    device.addEventListener('gattserverdisconnected', this.onDisconnected);
-    this.device = device;
-    this.knownDevice = device;
-    this.remembered = { id: device.id, name: device.name ?? '' };
-    writeRememberedDevice(device);
-    if (token !== this.loopToken) {
-      if (device.gatt?.connected) device.gatt.disconnect();
-      return;
-    }
-    this.setState('connected', `接続済み: ${device.name ?? 'センサー'}（ペダルを回すとケイデンスが入る）`);
   }
 
   private readonly onValue = (event: Event): void => {
@@ -221,8 +295,10 @@ export class BleCadenceSensor implements CadenceSource {
   };
 
   private readonly onDisconnected = (): void => {
+    this.characteristic?.removeEventListener('characteristicvaluechanged', this.onValue);
     this.characteristic = null;
     this.lastRpm = 0;
+    this.lastNotify = 0;
     if (this.autoReconnect && this.knownDevice) {
       const device = this.knownDevice;
       const token = ++this.loopToken;
@@ -244,7 +320,19 @@ export class BleCadenceSensor implements CadenceSource {
     this.loopToken++;
     this.autoReconnect = false;
     if (this.state === 'connecting') {
-      if (this.knownDevice?.gatt?.connected) this.knownDevice.gatt.disconnect();
+      if (this.characteristic) {
+        this.characteristic.removeEventListener('characteristicvaluechanged', this.onValue);
+        this.characteristic = null;
+      }
+      const device = this.knownDevice;
+      if (device?.gatt?.connected) {
+        device.removeEventListener('gattserverdisconnected', this.onDisconnected);
+        try {
+          device.gatt.disconnect();
+        } catch {
+          /* ignore */
+        }
+      }
       this.setState('idle', '待機をやめました（未接続）');
     }
   }
@@ -253,17 +341,24 @@ export class BleCadenceSensor implements CadenceSource {
     this.loopToken++;
     this.autoReconnect = false;
     const device = this.device ?? this.knownDevice;
-    this.characteristic?.removeEventListener('characteristicvaluechanged', this.onValue);
-    this.characteristic = null;
-    this.device = null;
-    this.lastRpm = 0;
-    this.lastNotify = 0;
-    this.calc.reset();
-    if (device) {
-      device.removeEventListener('gattserverdisconnected', this.onDisconnected);
-      if (device.gatt?.connected) device.gatt.disconnect();
+    try {
+      if (this.characteristic) {
+        this.characteristic.removeEventListener('characteristicvaluechanged', this.onValue);
+        this.characteristic = null;
+      }
+      this.device = null;
+      this.lastRpm = 0;
+      this.lastNotify = 0;
+      this.calc.reset();
+      if (device) {
+        device.removeEventListener('gattserverdisconnected', this.onDisconnected);
+        if (device.gatt?.connected) device.gatt.disconnect();
+      }
+    } catch {
+      /* ignore disconnect errors */
+    } finally {
+      this.setState('idle', '未接続');
     }
-    this.setState('idle', '未接続');
   }
 
   dispose(): void {

@@ -59,8 +59,21 @@ describe('routeBetween start U-turn auto adjustment', () => {
     expect(result.adjustedStart).toBeDefined();
     expect(result.adjustedStart?.lon).toBeCloseTo(136.946976, 5);
     expect(result.warning).toContain('自動調整');
-    expect(hasStartUturn(result.route.points)).toBe(false);
+    expect(result.route).not.toBeNull();
+    expect(hasStartUturn(result.route!.points)).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('warns when no candidate removes the U-turn', async () => {
+    const fetchMock = vi.fn(async () => brouterResponse(UTURN));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await routeBetween(START, END);
+    expect(result.route).not.toBeNull();
+    expect(result.warning).toContain('Uターン');
+    expect(result.adjustedStart).toBeUndefined();
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(4);
   });
 
   it('leaves a clean route untouched (single request)', async () => {
@@ -70,6 +83,7 @@ describe('routeBetween start U-turn auto adjustment', () => {
     const result = await routeBetween(START, END);
     expect(result.adjustedStart).toBeUndefined();
     expect(result.warning).toBeUndefined();
+    expect(result.route).not.toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -80,7 +94,20 @@ describe('routeBetween start U-turn auto adjustment', () => {
     );
 
     const result = await routeBetween(START, END);
-    expect(result.route.source).toBe('fallback');
+    expect(result.route?.source).toBe('fallback');
     expect(result.warning).toContain('直線');
+  });
+
+  it('rejects start and end that are too close without calling BRouter', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await routeBetween(
+      { lon: 136.9, lat: 35.12 },
+      { lon: 136.9, lat: 35.12001 },
+    );
+    expect(result.route).toBeNull();
+    expect(result.error).toContain('近すぎます');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

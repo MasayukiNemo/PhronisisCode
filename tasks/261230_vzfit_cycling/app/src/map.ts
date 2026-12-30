@@ -41,6 +41,10 @@ export class MapView {
   private pendingRoute: RouteData | null = null;
   private clickHandler: ((p: LonLat) => void) | null = null;
   private clickEnabled = true;
+  private extrusionLayerIds: string[] = [];
+  private pendingBuildingScale: number | null = null;
+  private appliedBuildingScale: number | null = null;
+  private lastPaddingTop = -1;
 
   constructor(container: HTMLElement) {
     this.map = new MlMap({
@@ -57,11 +61,19 @@ export class MapView {
     this.map.on('load', () => {
       this.styleReady = true;
       this.polishStyle();
+      if (this.pendingBuildingScale !== null) {
+        const pending = this.pendingBuildingScale;
+        this.pendingBuildingScale = null;
+        this.applyBuildingScale(pending);
+      }
       if (this.pendingRoute) {
         const route = this.pendingRoute;
         this.pendingRoute = null;
         this.drawRoute(route);
       }
+    });
+    this.map.on('error', (e) => {
+      console.warn('[map] error', e.error ?? e);
     });
     this.map.on('click', (e) => {
       if (!this.clickEnabled || !this.clickHandler) return;
@@ -79,7 +91,15 @@ export class MapView {
 
   setInteractive(enabled: boolean): void {
     const m = this.map;
-    const handlers = [m.dragPan, m.scrollZoom, m.boxZoom, m.doubleClickZoom, m.touchZoomRotate, m.keyboard];
+    const handlers = [
+      m.dragPan,
+      m.scrollZoom,
+      m.boxZoom,
+      m.doubleClickZoom,
+      m.dragRotate,
+      m.touchZoomRotate,
+      m.keyboard,
+    ];
     for (const h of handlers) {
       if (enabled) h.enable();
       else h.disable();
@@ -89,6 +109,7 @@ export class MapView {
   /** Map polish: hide parking P icons and road-number shields, make 3D buildings solid. */
   private polishStyle(): void {
     const layers = this.map.getStyle().layers ?? [];
+    this.extrusionLayerIds = [];
     const excludeParking: FilterSpecification = [
       '!',
       [
@@ -120,6 +141,7 @@ export class MapView {
       }
       // Liberty style uses 0.8 extrusion opacity, which makes distant buildings look ghosted.
       if (layer.type === 'fill-extrusion') {
+        this.extrusionLayerIds.push(layer.id);
         this.map.setPaintProperty(layer.id, 'fill-extrusion-opacity', 1);
       }
     }
@@ -127,27 +149,43 @@ export class MapView {
 
   /** Scale (or hide, when 0) 3D building heights so foreground blocks occlude less. */
   setBuildingScale(scale: number): void {
-    if (!this.styleReady) return;
     const s = Math.max(0, Math.min(1, scale));
-    const layers = this.map.getStyle().layers ?? [];
-    for (const layer of layers) {
-      if (layer.type !== 'fill-extrusion' || typeof layer.id !== 'string') continue;
+    if (!this.styleReady) {
+      this.pendingBuildingScale = s;
+      return;
+    }
+    this.applyBuildingScale(s);
+  }
+
+  private applyBuildingScale(s: number): void {
+    if (this.appliedBuildingScale === s) return;
+    this.appliedBuildingScale = s;
+    for (const id of this.extrusionLayerIds) {
       if (s <= 0) {
-        this.map.setLayoutProperty(layer.id, 'visibility', 'none');
+        this.map.setLayoutProperty(id, 'visibility', 'none');
       } else {
-        this.map.setLayoutProperty(layer.id, 'visibility', 'visible');
-        this.map.setPaintProperty(layer.id, 'fill-extrusion-height', [
+        this.map.setLayoutProperty(id, 'visibility', 'visible');
+        this.map.setPaintProperty(id, 'fill-extrusion-height', [
           '*',
-          ['get', 'render_height'],
+          ['coalesce', ['get', 'render_height'], 0],
           s,
         ]);
-        this.map.setPaintProperty(layer.id, 'fill-extrusion-base', [
+        this.map.setPaintProperty(id, 'fill-extrusion-base', [
           '*',
-          ['get', 'render_min_height'],
+          ['coalesce', ['get', 'render_min_height'], 0],
           s,
         ]);
       }
     }
+  }
+
+  private resetToOverview(): void {
+    this.lastPaddingTop = -1;
+    this.map.jumpTo({
+      pitch: 0,
+      bearing: 0,
+      padding: { top: 0, bottom: 0, left: 0, right: 0 },
+    });
   }
 
   private ensureRouteLayers(): void {
@@ -182,6 +220,7 @@ export class MapView {
       this.pendingRoute = route;
       return;
     }
+    this.resetToOverview();
     this.ensureRouteLayers();
     this.setRouteData(lineFeature(route));
     const bounds = new LngLatBounds();
@@ -235,7 +274,8 @@ export class MapView {
       this.riderMarker = new Marker({
         element: el,
         anchor: 'center',
-        rotationAlignment: 'map',
+        // Screen-aligned so the arrow stays crisp at high pitch (camera bearing = heading).
+        rotationAlignment: 'viewport',
       })
         .setLngLat([route.points[0].lon, route.points[0].lat])
         .addTo(this.map);
@@ -250,19 +290,24 @@ export class MapView {
     zoom: number,
     topPaddingPx: number,
   ): void {
-    this.riderMarker?.setLngLat([rider.lon, rider.lat]).setRotation(heading);
+    this.riderMarker?.setLngLat([rider.lon, rider.lat]);
+    const top = Math.max(0, topPaddingPx);
+    if (top !== this.lastPaddingTop) {
+      this.lastPaddingTop = top;
+      this.map.setPadding({ top, bottom: 0, left: 0, right: 0 });
+    }
     this.map.jumpTo({
       center: [center.lon, center.lat],
       bearing: heading,
       pitch,
       zoom,
-      padding: { top: topPaddingPx, bottom: 0, left: 0, right: 0 },
     });
   }
 
   leaveRide(): void {
     this.riderMarker?.remove();
     this.riderMarker = null;
+    this.resetToOverview();
     this.map.getCanvas().style.cursor = 'crosshair';
     this.setInteractive(true);
     this.setClickEnabled(true);

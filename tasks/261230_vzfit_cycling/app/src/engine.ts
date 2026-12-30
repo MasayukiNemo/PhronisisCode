@@ -36,7 +36,10 @@ export class RideEngine {
 
   update(dt: number, rawCadenceRpm: number): void {
     if (this.finished) return;
-    const raw = Math.max(0, Math.min(240, rawCadenceRpm));
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    const raw = Number.isFinite(rawCadenceRpm)
+      ? Math.max(0, Math.min(240, rawCadenceRpm))
+      : 0;
     const k = 1 - Math.exp(-dt / MODEL.cadenceEmaTauSec);
     this.cadence += (raw - this.cadence) * k;
     if (this.cadence < 0.05) this.cadence = 0;

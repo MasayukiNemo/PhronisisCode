@@ -51,6 +51,8 @@ export class CadenceCalculator {
     const dRev = (cur.rev - prev.rev + 0x10000) % 0x10000;
     const dTime = (cur.time - prev.time + 0x10000) % 0x10000;
     if (dTime === 0) return null;
+    // The CSC profile has no direction bit. A half-range jump means backward pedaling.
+    if (dRev > 0x8000) return 0;
     const rpm = (dRev / (dTime / 1024)) * 60;
     return Math.max(0, Math.min(240, rpm));
   }

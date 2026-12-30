@@ -40,6 +40,12 @@ export function connectedGamepads(): Gamepad[] {
 
 export type DemoInputMode = 'idle' | 'tap' | 'hold';
 
+const TAP_MIN_INTERVAL_MS = 150;
+const TAP_MAX_INTERVAL_MS = 2500;
+const TAP_HOLD_MS = 600;
+const TAP_WINDOW_MIN_MS = 1200;
+const TAP_TIMEOUT_MAX_MS = 4500;
+
 /** Demo source (no BLE sensor):
  *  - Tap ArrowUp or gamepad A in a steady rhythm: cadence = 60 / tap interval (moving average of last 5 taps).
  *  - Hold ArrowUp or gamepad A: continuous pedaling at a fixed target cadence (default 90 rpm).
@@ -84,16 +90,21 @@ export class KeyboardCadenceSource implements CadenceSource {
   private registerTap(now: number): void {
     if (this.lastTapAt > 0) {
       const interval = now - this.lastTapAt;
-      if (interval >= 150 && interval <= 2500) {
+      if (interval >= TAP_MIN_INTERVAL_MS && interval <= TAP_MAX_INTERVAL_MS) {
         this.tapIntervals.push(interval);
         if (this.tapIntervals.length > 5) this.tapIntervals.shift();
-      } else if (interval > 2500) {
+      } else if (interval > TAP_MAX_INTERVAL_MS) {
         this.tapIntervals = [];
       }
     } else {
       this.tapIntervals = [];
     }
     this.lastTapAt = now;
+  }
+
+  private averageTapIntervalMs(): number {
+    if (this.tapIntervals.length === 0) return 0;
+    return this.tapIntervals.reduce((a, b) => a + b, 0) / this.tapIntervals.length;
   }
 
   get currentMode(): DemoInputMode {
@@ -105,8 +116,8 @@ export class KeyboardCadenceSource implements CadenceSource {
   }
 
   get tapRpmEstimate(): number {
-    if (this.tapIntervals.length === 0) return 0;
-    const avg = this.tapIntervals.reduce((a, b) => a + b, 0) / this.tapIntervals.length;
+    const avg = this.averageTapIntervalMs();
+    if (avg <= 0) return 0;
     return Math.max(20, Math.min(160, (60 * 1000) / avg));
   }
 
@@ -122,24 +133,22 @@ export class KeyboardCadenceSource implements CadenceSource {
     }
 
     const heldSince = this.padDown ? this.padDownAt : this.keyDown ? this.keyDownAt : 0;
-    if (heldSince > 0 && now - heldSince >= 600) {
+    if (heldSince > 0 && now - heldSince >= TAP_HOLD_MS) {
       this.mode = 'hold';
       this.outputRpm = this.targetHoldRpm;
       return this.outputRpm;
     }
 
     const tapRpm = this.tapRpmEstimate;
-    const avg =
-      this.tapIntervals.length > 0
-        ? this.tapIntervals.reduce((a, b) => a + b, 0) / this.tapIntervals.length
-        : 0;
-    const windowMs = avg > 0 ? Math.max(1200, Math.min(4500, avg * 2.3)) : 0;
+    const avg = this.averageTapIntervalMs();
+    const windowMs =
+      avg > 0 ? Math.max(TAP_WINDOW_MIN_MS, Math.min(TAP_TIMEOUT_MAX_MS, avg * 2.3)) : 0;
     if (tapRpm > 0 && now - this.lastTapAt <= windowMs) {
       this.mode = 'tap';
       this.outputRpm = tapRpm;
       return this.outputRpm;
     }
-    if (now - this.lastTapAt > 4000) this.tapIntervals = [];
+    if (now - this.lastTapAt > TAP_TIMEOUT_MAX_MS) this.tapIntervals = [];
     this.mode = 'idle';
     this.outputRpm = 0;
     return 0;

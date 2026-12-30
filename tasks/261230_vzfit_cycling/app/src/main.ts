@@ -1,5 +1,5 @@
 import './style.css';
-import { DEFAULT_START, MAP, MODEL } from './config';
+import { CAM_LIMITS, DEFAULT_START, MAP, MODEL } from './config';
 import { RideEngine } from './engine';
 import {
   entryToRoute,
@@ -58,6 +58,7 @@ const els = {
   hudGrade: $('hud-grade'),
   hudTime: $('hud-time'),
   rideSource: $('ride-source'),
+  btnRideBle: $<HTMLButtonElement>('btn-ride-ble'),
   btnMinimap: $<HTMLButtonElement>('btn-minimap'),
   btnCam: $<HTMLButtonElement>('btn-cam'),
   mmSmallW: $<HTMLInputElement>('mm-small-w'),
@@ -114,8 +115,8 @@ let historyEntries: HistoryEntry[] = loadHistory();
 
 let engine: RideEngine | null = null;
 let demoSource: KeyboardCadenceSource | null = null;
-let usingBle = false;
 let profileHandle: ProfileHandle | null = null;
+let currentAbort: AbortController | null = null;
 
 let acc = 0;
 let lastFrameAt = performance.now();
@@ -164,10 +165,14 @@ function normalizePreset(p: unknown, fallback: CamValues): CamValues {
   if (!p || typeof p !== 'object') return { ...fallback };
   const c = p as Record<string, unknown>;
   return {
-    pitch: clampNumber(numOr(c.pitch, fallback.pitch), 0, 89),
-    zoom: clampNumber(numOr(c.zoom, fallback.zoom), 1, 25),
-    lookAhead: clampNumber(numOr(c.lookAhead, fallback.lookAhead), 0, 80),
-    topPad: clampNumber(numOr(c.topPad, fallback.topPad), 0, 900),
+    pitch: clampNumber(numOr(c.pitch, fallback.pitch), CAM_LIMITS.pitch.min, CAM_LIMITS.pitch.max),
+    zoom: clampNumber(numOr(c.zoom, fallback.zoom), CAM_LIMITS.zoom.min, CAM_LIMITS.zoom.max),
+    lookAhead: clampNumber(
+      numOr(c.lookAhead, fallback.lookAhead),
+      CAM_LIMITS.lookAhead.min,
+      CAM_LIMITS.lookAhead.max,
+    ),
+    topPad: clampNumber(numOr(c.topPad, fallback.topPad), CAM_LIMITS.topPad.min, CAM_LIMITS.topPad.max),
     building: normalizeBuilding(c.building),
   };
 }
@@ -305,6 +310,30 @@ function applyBuilding(): void {
   }
 }
 
+function applyCameraLimitsToInputs(): void {
+  const pairs: Array<[HTMLInputElement, { min: number; max: number }]> = [
+    [els.camPitch, CAM_LIMITS.pitch],
+    [els.camZoom, CAM_LIMITS.zoom],
+    [els.camLook, CAM_LIMITS.lookAhead],
+    [els.camPad, CAM_LIMITS.topPad],
+  ];
+  for (const [input, limits] of pairs) {
+    input.min = String(limits.min);
+    input.max = String(limits.max);
+  }
+}
+
+function isAbortError(e: unknown): boolean {
+  return e instanceof DOMException && e.name === 'AbortError';
+}
+
+function beginRouteRequest(): AbortController {
+  currentAbort?.abort();
+  const controller = new AbortController();
+  currentAbort = controller;
+  return controller;
+}
+
 function syncCamInputs(): void {
   els.camPitch.value = String(Math.round(cam.pitch));
   els.camZoom.value = cam.zoom.toFixed(1);
@@ -386,9 +415,11 @@ function renderHistory(): void {
     del.className = 'history-del ghost';
     del.textContent = '×';
     del.title = '履歴から削除';
+    del.setAttribute('aria-label', '履歴から削除');
     del.addEventListener('click', () => {
       historyEntries = historyEntries.filter((e) => e.id !== entry.id);
-      saveHistory(historyEntries);
+      const saved = saveHistory(historyEntries);
+      if (saved) historyEntries = saved;
       renderHistory();
     });
     row.append(open, del);
@@ -397,14 +428,21 @@ function renderHistory(): void {
 }
 
 function recordHistory(): void {
-  if (!route || !start || !end) return;
-  historyEntries = upsertHistory(historyEntries, { route, start, end });
-  saveHistory(historyEntries);
+  if (!route || !start || !end || route.source === 'fallback') return;
+  const next = upsertHistory(historyEntries, { route, start, end });
+  const saved = saveHistory(next);
+  if (saved) {
+    historyEntries = saved;
+  } else {
+    console.warn('履歴を保存できませんでした（ストレージ容量不足の可能性）');
+  }
   renderHistory();
 }
 
 function loadHistoryEntry(entry: HistoryEntry): void {
   routeSeq++;
+  currentAbort?.abort();
+  currentAbort = null;
   try {
     route = entryToRoute(entry);
   } catch {
@@ -508,29 +546,48 @@ mapView.onClick((p) => {
 async function buildRouteFromSelection(): Promise<void> {
   if (!start || !end) return;
   const seq = ++routeSeq;
+  const controller = beginRouteRequest();
   els.setupHint.textContent = 'ルート生成中...';
   els.preview.classList.add('hidden');
-  const result = await routeBetween(start, end);
-  if (seq !== routeSeq) return;
-  route = result.route;
-  if (result.adjustedStart) {
-    start = result.adjustedStart;
-    mapView.setMarkers(start, end);
+  try {
+    const result = await routeBetween(start, end, controller.signal);
+    if (seq !== routeSeq) return;
+    if (!result.route) {
+      route = null;
+      routeWarning = null;
+      mapView.clearRoute();
+      els.preview.classList.add('hidden');
+      els.setupHint.textContent = result.error ?? 'ルートを生成できませんでした';
+      return;
+    }
+    route = result.route;
+    if (result.adjustedStart) {
+      start = result.adjustedStart;
+      mapView.setMarkers(start, end);
+    }
+    routeWarning = result.warning ?? null;
+    mapView.drawRoute(route);
+    showPreview(route, routeWarning);
+    recordHistory();
+    pickMode = 'end';
+    updatePickButtons();
+    els.setupHint.textContent = routeWarning
+      ? 'ルート生成完了（警告あり）。地図クリックで終点変更／「始点」で始点変更'
+      : 'ルート生成完了（地図クリックで終点変更／「始点」で始点変更）';
+  } catch (e) {
+    if (seq !== routeSeq || isAbortError(e)) return;
+    els.preview.classList.add('hidden');
+    els.setupHint.textContent =
+      e instanceof Error ? `ルート生成に失敗: ${e.message}` : 'ルート生成に失敗しました';
   }
-  routeWarning = result.warning ?? null;
-  mapView.drawRoute(route);
-  showPreview(route, routeWarning);
-  recordHistory();
-  pickMode = 'end';
-  updatePickButtons();
-  els.setupHint.textContent = 'ルート生成完了（地図クリックで終点変更／「始点」で始点変更）';
 }
 
 async function loadSeed(): Promise<void> {
   const seq = ++routeSeq;
+  const controller = beginRouteRequest();
   els.setupHint.textContent = 'サンプルコースを読み込み中...';
   try {
-    const r = await loadSeedRoute();
+    const r = await loadSeedRoute(controller.signal);
     if (seq !== routeSeq) return;
     route = r;
     routeWarning = null;
@@ -544,13 +601,15 @@ async function loadSeed(): Promise<void> {
     updatePickButtons();
     els.setupHint.textContent = 'サンプルコース読込完了（地図クリックで終点変更／「始点」で始点変更）';
   } catch (e) {
-    if (seq !== routeSeq) return;
+    if (seq !== routeSeq || isAbortError(e)) return;
     els.setupHint.textContent = e instanceof Error ? e.message : 'サンプルコース読込失敗';
   }
 }
 
 function clearSelection(): void {
   routeSeq++;
+  currentAbort?.abort();
+  currentAbort = null;
   start = { ...DEFAULT_START_POINT };
   end = null;
   route = null;
@@ -572,7 +631,6 @@ function startRide(): void {
   if (!route) return;
   engine = new RideEngine(route);
   disposeDemoSource();
-  usingBle = sensor.connected;
   demoSource = new KeyboardCadenceSource(90);
 
   screen = 'ride';
@@ -584,8 +642,9 @@ function startRide(): void {
   syncCamInputs();
   renderPresetRows();
   els.demoHint.classList.remove('hidden');
-  els.rideSource.textContent = usingBle ? 'CAD70 接続中' : 'デモ走行（↑ / パッドA）';
-  els.rideSource.dataset.state = usingBle ? 'connected' : 'idle';
+  els.rideSource.textContent = sensor.connected ? 'CAD70 接続中' : 'デモ走行（↑ / パッドA）';
+  els.rideSource.dataset.state = sensor.connected ? 'connected' : 'idle';
+  refreshRideBleButton();
 
   mapView.enterRide(route);
   minimap.setRoute(route);
@@ -596,8 +655,6 @@ function startRide(): void {
   camNow.zoom = Math.min(cam.zoom, 16);
   camNow.lookAhead = 0;
   camNow.topPad = 0;
-  lastAppliedBuilding = cam.building;
-  mapView.setBuildingScale(cam.building);
   profileHandle = createProfile(els.profile, route);
   profileHandle.update(0);
   acc = 0;
@@ -624,7 +681,13 @@ function smoothCamera(dt: number): void {
 function updateCamera(): void {
   if (!engine || !route) return;
   const pos = engine.position();
-  const look = sampleAt(route, Math.min(route.total, engine.s + camNow.lookAhead));
+  // At very high zoom, a large look-ahead would push the rider marker off screen.
+  // Clamp the effective look-ahead so the rider stays visible above the profile bar.
+  const metersPerPx =
+    (156543.03392 * Math.cos((pos.lat * Math.PI) / 180)) / Math.pow(2, camNow.zoom);
+  const maxLookAhead = Math.max(0.2, window.innerHeight * 0.28 * metersPerPx);
+  const effectiveLook = Math.min(camNow.lookAhead, maxLookAhead);
+  const look = sampleAt(route, Math.min(route.total, engine.s + effectiveLook));
   mapView.updateRide(pos, pos.heading, look, camNow.pitch, camNow.zoom, camNow.topPad);
 }
 
@@ -698,17 +761,14 @@ function updatePadStatus(): void {
   }
   if (screen === 'ride') {
     let hint: string;
-    if (usingBle && sensor.connected) {
+    if (sensor.connected) {
       const rpm = Math.round(sensor.read());
       hint =
         rpm > 0
           ? `CAD70 実測: ケイデンス ${rpm} rpm`
           : 'CAD70 接続済み: ペダルを回すとケイデンスが入ります';
-    } else if (usingBle) {
-      hint =
-        sensor.state === 'connecting'
-          ? 'CAD70 再接続待機中: ペダルを回して起こして'
-          : 'CAD70 切断中: ↑ / A のタップでデモ入力可';
+    } else if (sensor.state === 'connecting') {
+      hint = 'CAD70 再接続待機中: ペダルを回して起こして';
     } else if (demoSource && demoSource.currentMode === 'hold') {
       hint = `長押し入力: ${Math.round(demoSource.currentRpm)}rpm`;
     } else if (demoSource && demoSource.currentMode === 'tap') {
@@ -731,7 +791,7 @@ function frame(now: number): void {
     updatePadStatus();
   }
   if (screen === 'ride' && engine && route) {
-    const raw = usingBle && sensor.connected ? sensor.read() : (demoSource?.read() ?? 0);
+    const raw = sensor.connected ? sensor.read() : (demoSource?.read() ?? 0);
     acc += dt;
     let guard = 0;
     while (acc >= MODEL.stepSec && guard < 8) {
@@ -755,6 +815,16 @@ function frame(now: number): void {
   requestAnimationFrame(frame);
 }
 
+function refreshRideBleButton(): void {
+  const btn = els.btnRideBle;
+  const relevant = sensor.connected || sensor.state === 'connecting' || !!sensor.rememberedName;
+  btn.classList.toggle('hidden', !relevant);
+  if (!relevant) return;
+  if (sensor.connected) btn.textContent = 'CAD70切断';
+  else if (sensor.state === 'connecting') btn.textContent = '待機停止';
+  else btn.textContent = 'CAD70再接続';
+}
+
 sensor.onState = (state: SensorState, detail: string) => {
   els.bleStatus.textContent = detail;
   els.bleStatus.dataset.state = state;
@@ -770,7 +840,8 @@ sensor.onState = (state: SensorState, detail: string) => {
   } else {
     els.bleWait.classList.add('hidden');
   }
-  if (screen === 'ride' && usingBle) {
+  refreshRideBleButton();
+  if (screen === 'ride') {
     if (state === 'connected') {
       els.rideSource.textContent = 'CAD70 接続中';
       els.rideSource.dataset.state = 'connected';
@@ -778,11 +849,21 @@ sensor.onState = (state: SensorState, detail: string) => {
       els.rideSource.textContent = 'CAD70 再接続待機中...';
       els.rideSource.dataset.state = 'connecting';
     } else {
-      els.rideSource.textContent = 'CAD70 切断（↑ / A でデモ入力）';
-      els.rideSource.dataset.state = 'disconnected';
+      els.rideSource.textContent = 'デモ走行（↑ / パッドA）';
+      els.rideSource.dataset.state = 'idle';
     }
   }
 };
+
+els.btnRideBle.addEventListener('click', () => {
+  if (sensor.connected) {
+    sensor.disconnect();
+  } else if (sensor.state === 'connecting') {
+    sensor.cancelWait();
+  } else {
+    void sensor.startWait();
+  }
+});
 
 els.btnSeed.addEventListener('click', () => {
   void loadSeed();
@@ -977,6 +1058,7 @@ els.btnBack.addEventListener('click', () => {
 });
 
 renderModelInfo();
+applyCameraLimitsToInputs();
 syncCamInputs();
 renderPresetRows();
 syncMiniControls();

@@ -48,3 +48,11 @@ export const MAP = {
   /** Top padding shifts the vanishing point down, putting the rider in the lower part of the screen. */
   rideTopPad: 250,
 } as const;
+
+/** Single source of truth for camera slider / preset bounds (UI, normalizer, README). */
+export const CAM_LIMITS = {
+  pitch: { min: 60, max: 89 },
+  zoom: { min: 17.5, max: 25 },
+  lookAhead: { min: 0, max: 40 },
+  topPad: { min: 0, max: 600 },
+} as const;

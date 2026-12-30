@@ -53,4 +53,10 @@ describe('cadence calculator', () => {
     c.push({ crankRev: 5, crankTime: 100 });
     expect(c.push({ crankRev: 5, crankTime: 2024 })).toBe(0);
   });
+
+  it('treats backward pedaling (half-range wrap) as 0 rpm, not 240', () => {
+    const c = new CadenceCalculator();
+    c.push({ crankRev: 100, crankTime: 1000 });
+    expect(c.push({ crankRev: 99, crankTime: 2024 })).toBe(0);
+  });
 });

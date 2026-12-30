@@ -8,13 +8,13 @@
   </head>
   <body>
     <div id="app">
-      <div id="map" aria-label="地図"></div>
+      <div id="map" aria-label="地図" role="application"></div>
 
       <section id="screen-setup" class="screen">
         <div class="panel setup">
           <h1>ブラウザサイクリング</h1>
           <p class="sub">地図をクリックして始点 → 終点。自転車ルートを引いて走る。</p>
-          <p id="setup-hint" class="hint">終点をクリック（始点: 田辺通四丁目17付近）</p>
+          <p id="setup-hint" class="hint" aria-live="polite">終点をクリック（始点: 田辺通四丁目17付近）</p>
           <div class="pick-row">
             <span>地図クリックで設定</span>
             <button id="pick-start" type="button" data-pick="start">始点</button>
@@ -26,7 +26,7 @@
           </div>
           <div class="row">
             <button id="btn-connect" type="button">CAD70を接続</button>
-            <span id="ble-status" class="status" data-state="idle">未接続</span>
+            <span id="ble-status" class="status" data-state="idle" aria-live="polite">未接続</span>
           </div>
           <p class="tiny">
             CAD70はスリープする。「ペダルを回して起こす → デバイスを選ぶ」の順。未接続のデモ走行は ↑ / パッドA
@@ -78,7 +78,7 @@
             <span id="preview-source" class="chip"></span>
           </div>
           <div id="preview-stats" class="preview-stats"></div>
-          <p id="preview-warning" class="warning hidden"></p>
+          <p id="preview-warning" class="warning hidden" aria-live="polite"></p>
           <button id="btn-ride" type="button" class="primary wide">このコースを走る</button>
         </div>
       </section>
@@ -100,6 +100,7 @@
 
         <div class="ride-top">
           <span id="ride-source" class="status" data-state="idle">デモ走行</span>
+          <button id="btn-ride-ble" type="button" class="hidden">CAD70</button>
           <button id="btn-minimap" type="button">ミニ地図: 小</button>
           <button id="btn-cam" type="button">視点</button>
           <button id="btn-info" type="button">推定モデル</button>
@@ -191,7 +192,7 @@
         <div class="profile-wrap">
           <svg id="profile" class="profile" aria-label="標高プロファイル"></svg>
         </div>
-        <div id="demo-hint" class="demo-hint">↑ / パッドA を一定リズムでタップ、または長押しでペダル回転（離すと惰性で減速）</div>
+        <div id="demo-hint" class="demo-hint" aria-live="polite">↑ / パッドA を一定リズムでタップ、または長押しでペダル回転（離すと惰性で減速）</div>
       </section>
 
       <section id="screen-result" class="screen hidden">

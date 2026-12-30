@@ -1,5 +1,6 @@
 import { ROUTING } from './config';
 import {
+  analyzeStartUturn,
   buildRoute,
   hasStartUturn,
   haversine,
@@ -9,6 +10,13 @@ import {
 } from './route';
 
 export class RoutingError extends Error {}
+
+const FETCH_TIMEOUT_MS = 20000;
+const MIN_ROUTE_DISTANCE_M = 5;
+
+function isAbortError(e: unknown): boolean {
+  return e instanceof DOMException && e.name === 'AbortError';
+}
 
 function parseElevation(coords: unknown): TrackPoint[] {
   if (!Array.isArray(coords)) throw new RoutingError('ルート座標がありません');
@@ -25,15 +33,50 @@ function parseElevation(coords: unknown): TrackPoint[] {
   return points;
 }
 
-export async function fetchBrouterRoute(start: LonLat, end: LonLat): Promise<RouteData> {
-  const lonlats = `${start.lon.toFixed(6)},${start.lat.toFixed(6)}|${end.lon.toFixed(6)},${end.lat.toFixed(6)}`;
+/** fetch with an overall timeout and optional caller abort signal. */
+async function fetchWithTimeout(
+  url: string,
+  signal?: AbortSignal,
+  timeoutMs = FETCH_TIMEOUT_MS,
+): Promise<Response> {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(signal?.reason);
+  if (signal) {
+    if (signal.aborted) controller.abort(signal.reason);
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
+  const timer = setTimeout(
+    () => controller.abort(new DOMException('timeout', 'TimeoutError')),
+    timeoutMs,
+  );
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+export async function fetchBrouterRoute(
+  start: LonLat,
+  end: LonLat,
+  signal?: AbortSignal,
+): Promise<RouteData> {
+  // Keep commas and '|' literal: BRouter's HTTP API expects the raw lonlat list.
+  const lonlats =
+    `${start.lon.toFixed(6)},${start.lat.toFixed(6)}|` +
+    `${end.lon.toFixed(6)},${end.lat.toFixed(6)}`;
   const url =
-    `${ROUTING.brouterUrl}?lonlats=${lonlats}&profile=${ROUTING.profile}` +
-    `&alternativeidx=0&format=geojson`;
+    `${ROUTING.brouterUrl}?lonlats=${lonlats}` +
+    `&profile=${ROUTING.profile}&alternativeidx=0&format=geojson`;
   let res: Response;
   try {
-    res = await fetch(url);
-  } catch {
+    res = await fetchWithTimeout(url, signal);
+  } catch (e) {
+    if (isAbortError(e)) throw e;
+    if (e instanceof DOMException && e.name === 'TimeoutError') {
+      throw new RoutingError('BRouter が応答しません（タイムアウト）');
+    }
     throw new RoutingError('BRouter に接続できません');
   }
   if (!res.ok) throw new RoutingError(`BRouter HTTP ${res.status}`);
@@ -43,7 +86,10 @@ export async function fetchBrouterRoute(start: LonLat, end: LonLat): Promise<Rou
   } catch {
     throw new RoutingError('BRouter の応答を解釈できません');
   }
-  const feature = (json as { features?: Array<{ geometry?: { coordinates?: unknown }; properties?: Record<string, unknown> }> }).features?.[0];
+  const payload = json as {
+    features?: Array<{ geometry?: { coordinates?: unknown }; properties?: Record<string, unknown> }>;
+  };
+  const feature = payload.features?.[0];
   if (!feature?.geometry) throw new RoutingError('BRouter からルートが返りませんでした');
   const points = parseElevation(feature.geometry.coordinates);
   const route = buildRoute(points, 'brouter', 'BRouter ルート');
@@ -52,8 +98,8 @@ export async function fetchBrouterRoute(start: LonLat, end: LonLat): Promise<Rou
   return route;
 }
 
-/** Last-resort route: a straight line (no elevation, no roads). */
-export function straightRoute(start: LonLat, end: LonLat): RouteData {
+/** Last-resort route: a straight line (no elevation, no roads). Requires distinct points. */
+function straightRoute(start: LonLat, end: LonLat): RouteData {
   const points: TrackPoint[] = [];
   const n = 64;
   for (let i = 0; i <= n; i++) {
@@ -68,36 +114,28 @@ export function straightRoute(start: LonLat, end: LonLat): RouteData {
 }
 
 export interface RouteResult {
-  route: RouteData;
+  /** null when the request is invalid (e.g. start and end too close). */
+  route: RouteData | null;
   warning?: string;
+  error?: string;
   /** Set when the start point was nudged so the route does not begin with a U-turn. */
   adjustedStart?: LonLat;
 }
 
 /** Points along the U-turn route (near where it rejoins the start) to retry as the start. */
 function startUturnCandidates(points: TrackPoint[]): TrackPoint[] {
-  const start = points[0];
-  let travelled = 0;
-  let wentAway = false;
-  let bestIdx = -1;
-  let bestDist = Infinity;
+  const analysis = analyzeStartUturn(points);
+  if (!analysis.uturn || analysis.rejoinIndex < 0) return [];
   const cum: number[] = [0];
   for (let i = 1; i < points.length; i++) {
-    travelled += haversine(points[i - 1].lon, points[i - 1].lat, points[i].lon, points[i].lat);
-    cum.push(travelled);
-    if (travelled > 300) break;
-    const dStart = haversine(start.lon, start.lat, points[i].lon, points[i].lat);
-    if (dStart > 35) wentAway = true;
-    if (wentAway && dStart < bestDist) {
-      bestDist = dStart;
-      bestIdx = i;
-    }
+    cum.push(
+      cum[i - 1] + haversine(points[i - 1].lon, points[i - 1].lat, points[i].lon, points[i].lat),
+    );
   }
-  if (bestIdx < 0 || bestDist > 40) return [];
   const out: TrackPoint[] = [];
-  const base = cum[bestIdx];
+  const base = cum[analysis.rejoinIndex];
   for (const extra of [0, 10, 22]) {
-    let idx = bestIdx;
+    let idx = analysis.rejoinIndex;
     while (idx < points.length - 1 && cum[idx] < base + extra) idx++;
     const p = points[idx];
     if (!out.some((q) => q.lon === p.lon && q.lat === p.lat)) out.push(p);
@@ -109,10 +147,11 @@ async function tryAdjustStart(
   start: LonLat,
   end: LonLat,
   original: RouteData,
+  signal?: AbortSignal,
 ): Promise<RouteResult | null> {
   for (const cand of startUturnCandidates(original.points)) {
     try {
-      const route = await fetchBrouterRoute(cand, end);
+      const route = await fetchBrouterRoute(cand, end, signal);
       if (hasStartUturn(route.points)) continue;
       if (route.total > original.total * 1.15 + 50) continue;
       const adjustedStart: LonLat = { lon: route.points[0].lon, lat: route.points[0].lat };
@@ -122,18 +161,27 @@ async function tryAdjustStart(
         adjustedStart,
         warning: `始点がUターンしない位置へ自動調整されました（約${Math.round(moved)}m移動）`,
       };
-    } catch {
+    } catch (e) {
+      if (isAbortError(e)) throw e;
       /* try the next candidate */
     }
   }
   return null;
 }
 
-export async function routeBetween(start: LonLat, end: LonLat): Promise<RouteResult> {
+export async function routeBetween(
+  start: LonLat,
+  end: LonLat,
+  signal?: AbortSignal,
+): Promise<RouteResult> {
+  if (haversine(start.lon, start.lat, end.lon, end.lat) < MIN_ROUTE_DISTANCE_M) {
+    return { route: null, error: '始点と終点が近すぎます（5m以上離して指定してください）' };
+  }
   let first: RouteData;
   try {
-    first = await fetchBrouterRoute(start, end);
+    first = await fetchBrouterRoute(start, end, signal);
   } catch (e) {
+    if (isAbortError(e)) throw e;
     const reason = e instanceof Error ? e.message : 'ルート生成に失敗しました';
     return {
       route: straightRoute(start, end),
@@ -141,8 +189,9 @@ export async function routeBetween(start: LonLat, end: LonLat): Promise<RouteRes
     };
   }
   if (hasStartUturn(first.points)) {
-    const fixed = await tryAdjustStart(start, end, first);
+    const fixed = await tryAdjustStart(start, end, first, signal);
     if (fixed) return fixed;
+    return { route: first, warning: '始点がUターン気味です（自動調整できませんでした）' };
   }
   return { route: first };
 }
@@ -152,8 +201,17 @@ interface SeedFeature {
   geometry?: { coordinates?: unknown };
 }
 
-export async function loadSeedRoute(): Promise<RouteData> {
-  const res = await fetch(ROUTING.seedUrl);
+export async function loadSeedRoute(signal?: AbortSignal): Promise<RouteData> {
+  let res: Response;
+  try {
+    res = await fetchWithTimeout(ROUTING.seedUrl, signal);
+  } catch (e) {
+    if (isAbortError(e)) throw e;
+    if (e instanceof DOMException && e.name === 'TimeoutError') {
+      throw new RoutingError('サンプルコースの読み込みがタイムアウトしました');
+    }
+    throw new RoutingError('サンプルコースを読み込めません');
+  }
   if (!res.ok) throw new RoutingError(`サンプルコースを読み込めません (${res.status})`);
   const json = (await res.json()) as SeedFeature & { features?: SeedFeature[] };
   const feature: SeedFeature = json.features?.[0] ?? json;

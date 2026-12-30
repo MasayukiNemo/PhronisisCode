@@ -99,7 +99,9 @@ export function parseHistory(raw: string | null): HistoryEntry[] {
         if (!rawPoint || typeof rawPoint !== 'object') continue;
         const p = rawPoint as Partial<TrackPoint>;
         if (!isNum(p.lon) || !isNum(p.lat)) continue;
+        if (p.lon < -180 || p.lon > 180 || p.lat < -90 || p.lat > 90) continue;
         points.push({ lon: p.lon, lat: p.lat, ele: isNum(p.ele) ? p.ele : 0 });
+        if (points.length >= 30000) break;
       }
       if (points.length < 2) continue;
       out.push({
@@ -146,10 +148,19 @@ export function loadHistory(): HistoryEntry[] {
   }
 }
 
-export function saveHistory(list: HistoryEntry[]): void {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(list));
-  } catch {
-    /* ignore storage errors */
+/**
+ * Persist the history. On quota errors the oldest entries are dropped until it fits.
+ * Returns the list actually stored, or null when nothing could be stored.
+ */
+export function saveHistory(list: HistoryEntry[]): HistoryEntry[] | null {
+  let items = list.slice();
+  for (;;) {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(items));
+      return items;
+    } catch {
+      if (items.length === 0) return null;
+      items = items.slice(0, items.length - 1);
+    }
   }
 }

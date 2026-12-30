@@ -113,10 +113,13 @@ export class MiniMap {
     this.lastCenter = center;
     this.zoom = size.zoom;
     this.container.classList.remove('hidden');
-    this.applySize(size);
+    this.container.style.width = `${size.width}px`;
+    this.container.style.height = `${size.height}px`;
     this.ensure();
-    if (this.map) this.map.resize();
-    if (this.map && this.ready) this.map.jumpTo({ center, zoom: size.zoom });
+    if (this.map) {
+      this.map.resize();
+      if (this.ready) this.map.jumpTo({ center, zoom: size.zoom });
+    }
   }
 
   hide(): void {
