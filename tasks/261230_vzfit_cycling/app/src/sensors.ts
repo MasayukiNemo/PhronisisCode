@@ -7,9 +7,25 @@ export interface CadenceSource {
   dispose(): void;
 }
 
-/** Demo source: hold ArrowUp to pedal at a fixed target cadence. */
+function readGamepads(): ArrayLike<Gamepad | null> {
+  if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+    return [];
+  }
+  return navigator.getGamepads();
+}
+
+/** True while the A button (standard mapping: button 0) is held on any connected gamepad. */
+export function gamepadPedalPressed(pads: ArrayLike<Gamepad | null | undefined>): boolean {
+  for (let i = 0; i < pads.length; i++) {
+    const pad = pads[i];
+    if (pad && pad.buttons.length > 0 && pad.buttons[0]?.pressed) return true;
+  }
+  return false;
+}
+
+/** Demo source: hold ArrowUp or gamepad A to pedal at a fixed target cadence. */
 export class KeyboardCadenceSource implements CadenceSource {
-  readonly label = 'デモ（↑キー）';
+  readonly label = 'デモ（↑ / パッドA）';
   private pressed = false;
   private readonly targetRpm: number;
   private readonly onKeyDown = (e: KeyboardEvent) => {
@@ -36,7 +52,7 @@ export class KeyboardCadenceSource implements CadenceSource {
   }
 
   read(): number {
-    return this.pressed ? this.targetRpm : 0;
+    return this.pressed || gamepadPedalPressed(readGamepads()) ? this.targetRpm : 0;
   }
 
   dispose(): void {

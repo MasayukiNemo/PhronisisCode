@@ -27,6 +27,7 @@ const els = {
   btnClear: $<HTMLButtonElement>('btn-clear'),
   btnConnect: $<HTMLButtonElement>('btn-connect'),
   bleStatus: $('ble-status'),
+  padStatus: $('pad-status'),
   btnRide: $<HTMLButtonElement>('btn-ride'),
   hudSpeed: $('hud-speed'),
   hudCad: $('hud-cad'),
@@ -79,6 +80,8 @@ let acc = 0;
 let lastFrameAt = performance.now();
 let lastCamAt = 0;
 let lastHudAt = 0;
+let lastPadCheck = 0;
+let lastPadText = '';
 
 const mapView = new MapView($('map'));
 const sensor = new BleCadenceSensor();
@@ -202,7 +205,7 @@ function startRide(): void {
   els.ride.classList.remove('hidden');
   els.modelInfo.classList.add('hidden');
   els.demoHint.classList.toggle('hidden', usingBle);
-  els.rideSource.textContent = usingBle ? 'CAD70 接続中' : 'デモ走行（↑キー）';
+  els.rideSource.textContent = usingBle ? 'CAD70 接続中' : 'デモ走行（↑ / パッドA）';
   els.rideSource.dataset.state = usingBle ? 'connected' : 'idle';
 
   mapView.enterRide(route);
@@ -269,9 +272,37 @@ function backToSetup(): void {
   }
 }
 
+function updatePadStatus(): void {
+  if (typeof navigator.getGamepads !== 'function') {
+    if (lastPadText !== 'no-gamepad-api') {
+      lastPadText = 'no-gamepad-api';
+      els.padStatus.textContent = 'ゲームパッド: このブラウザはGamepad API未対応';
+    }
+    return;
+  }
+  const connected = Array.from(navigator.getGamepads()).filter(
+    (p): p is Gamepad => p !== null,
+  );
+  let text: string;
+  if (connected.length === 0) {
+    text = 'ゲームパッド: 未接続（接続後、Aボタンを一度押すと認識。A押下でペダル代わり）';
+  } else {
+    const name = connected[0].id.slice(0, 48) || 'ゲームパッド';
+    text = `ゲームパッド: ${name}（A押下でペダル）`;
+  }
+  if (text !== lastPadText) {
+    lastPadText = text;
+    els.padStatus.textContent = text;
+  }
+}
+
 function frame(now: number): void {
   const dt = Math.min(0.1, Math.max(0, (now - lastFrameAt) / 1000));
   lastFrameAt = now;
+  if (now - lastPadCheck > 500) {
+    lastPadCheck = now;
+    updatePadStatus();
+  }
   if (screen === 'ride' && engine && route) {
     const raw = usingBle ? sensor.read() : (demoSource?.read() ?? 0);
     acc += dt;

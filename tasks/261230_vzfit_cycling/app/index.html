@@ -24,6 +24,7 @@
             <span id="ble-status" class="status" data-state="idle">未接続</span>
           </div>
           <p class="tiny">未接続ならキーボードの ↑ を押している間ペダル回転（デモ走行）</p>
+          <p id="pad-status" class="tiny">ゲームパッド: 未接続（接続後、Aボタンを一度押すと認識。A押下でペダル代わり）</p>
         </div>
 
         <div id="route-preview" class="panel preview hidden">
@@ -62,7 +63,7 @@
         <div class="profile-wrap">
           <svg id="profile" class="profile" aria-label="標高プロファイル"></svg>
         </div>
-        <div id="demo-hint" class="demo-hint">↑ を押している間ペダル回転（離すと惰性で減速）</div>
+        <div id="demo-hint" class="demo-hint">↑ または パッドA を押している間ペダル回転（離すと惰性で減速）</div>
       </section>
 
       <section id="screen-result" class="screen hidden">
