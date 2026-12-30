@@ -17,6 +17,7 @@
 | 2026-12-30 | ブラウザ確認（Chrome 158 / localhost:5173）: OpenFreeMap liberty 3D建物表示、シード読込→ルート描画、地図クリック2点→BRouter CORS成功→描画、デモ走行（↑押下で 90rpm・推定23.7km/h・推定180W）、ゴール→リザルト、モデル説明トグル、終了→設定復帰 | 骨格レベルで動作確認 |
 | 2026-12-30 | 修正: maplibre-gl v6 の worker が Vite dev の optimizeDeps で壊れる → `optimizeDeps.exclude: ['maplibre-gl']` で解消 | 解決 |
 | 2026-12-30 | 未確認: CAD70 の Web Bluetooth 実機接続（接続・追従・逆回転・OSペアリング・再接続） | 次工程 T1/T7 |
+| 2026-12-30 | 根本さん先行共有: Phase 2 でゲームパッド対応のフリーランモード（左スティックで交差点の方向指示、X/Yでギア、Bでブレーキ） | brief/plan の P3/Phase2 に記録。骨格は変更なし |
 
 ### 招集記録
 
