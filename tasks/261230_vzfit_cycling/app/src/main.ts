@@ -140,16 +140,10 @@ const DEFAULT_CAM: CamValues = {
 };
 const FALLBACK_PRESETS: CamValues[] = [
   { ...DEFAULT_CAM },
-  { pitch: 85, zoom: 20.5, lookAhead: 4, topPad: 100, building: 0.35 },
-  { pitch: 76, zoom: 19.4, lookAhead: 10, topPad: 280, building: 1 },
+  { pitch: 85, zoom: 21.0, lookAhead: 13, topPad: 130, building: 1 },
+  { pitch: 79, zoom: 20.4, lookAhead: 13, topPad: 130, building: 1 },
 ];
 const PRESET_KEY = 'vzfit.camPresets.v1';
-
-/** Ride camera tuning (exposed in dev as window.__vz.cam). */
-const cam: CamValues = { ...DEFAULT_CAM };
-/** Smoothed camera actually rendered each frame (approaches cam when presets/sliders change). */
-const camNow: CamValues = { ...cam };
-let lastAppliedBuilding = -1;
 
 function numOr(v: unknown, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
@@ -194,6 +188,26 @@ function loadPresets(): CamValues[] {
 }
 
 const presets: CamValues[] = loadPresets();
+
+/** Startup camera = P1 (saved preset 1, or the default P1 values). */
+const cam: CamValues = { ...presets[0] };
+/** Smoothed camera actually rendered each frame (approaches cam when presets/sliders change). */
+const camNow: CamValues = { ...cam };
+let lastAppliedBuilding = -1;
+/** Which preset is currently selected (null = custom via sliders). */
+let activePreset: number | null = 0;
+const presetRows = Array.from(document.querySelectorAll<HTMLElement>('.preset'));
+
+function renderPresetRows(): void {
+  document.querySelectorAll<HTMLElement>('[data-preset-val]').forEach((el) => {
+    const i = Number(el.dataset.presetVal);
+    const preset = presets[i];
+    el.textContent = preset ? camSummary(preset) : '';
+  });
+  presetRows.forEach((row, i) => {
+    row.classList.toggle('active', activePreset === i);
+  });
+}
 
 type MiniMapMode = 'none' | 'small' | 'large';
 
@@ -291,14 +305,6 @@ function applyBuilding(): void {
   }
 }
 
-function renderPresetRows(): void {
-  document.querySelectorAll<HTMLElement>('[data-preset-val]').forEach((el) => {
-    const i = Number(el.dataset.presetVal);
-    const preset = presets[i];
-    el.textContent = preset ? camSummary(preset) : '';
-  });
-}
-
 function syncCamInputs(): void {
   els.camPitch.value = String(Math.round(cam.pitch));
   els.camZoom.value = cam.zoom.toFixed(1);
@@ -315,7 +321,9 @@ function readCamInputs(): void {
   cam.zoom = Number(els.camZoom.value);
   cam.lookAhead = Number(els.camLook.value);
   cam.topPad = Number(els.camPad.value);
+  activePreset = null;
   syncCamInputs();
+  renderPresetRows();
 }
 
 const mapView = new MapView($('map'));
@@ -918,7 +926,9 @@ document.querySelectorAll<HTMLButtonElement>('[data-preset-apply]').forEach((btn
     const preset = presets[i];
     if (!preset) return;
     Object.assign(cam, preset);
+    activePreset = i;
     syncCamInputs();
+    renderPresetRows();
     applyBuilding();
   });
 });
@@ -926,6 +936,8 @@ document.querySelectorAll<HTMLButtonElement>('[data-preset-apply]').forEach((btn
 for (const btn of buildingButtons) {
   btn.addEventListener('click', () => {
     cam.building = Number(btn.dataset.building);
+    activePreset = null;
+    renderPresetRows();
     applyBuilding();
   });
 }
@@ -946,7 +958,9 @@ document.querySelectorAll<HTMLButtonElement>('[data-preset-save]').forEach((btn)
 
 els.btnCamReset.addEventListener('click', () => {
   Object.assign(cam, DEFAULT_CAM);
+  activePreset = 0;
   syncCamInputs();
+  renderPresetRows();
   applyBuilding();
 });
 

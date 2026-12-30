@@ -573,6 +573,13 @@ button.wide {
   grid-template-columns: 26px 1fr auto auto;
   align-items: center;
   gap: 6px;
+  padding: 2px 4px;
+  border-radius: 8px;
+}
+
+.preset.active {
+  background: rgba(61, 245, 192, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(61, 245, 192, 0.28);
 }
 
 .preset-label {
