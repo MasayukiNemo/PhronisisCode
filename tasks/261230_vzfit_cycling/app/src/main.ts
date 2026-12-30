@@ -11,10 +11,15 @@ import {
   type HistoryEntry,
 } from './history';
 import { MapView } from './map';
+import {
+  cachedMapTileCount,
+  loadMapCacheStatus,
+  precacheNagoya,
+} from './mapcache';
 import { MiniMap, type MiniMapSize } from './minimap';
 import { createProfile, type ProfileHandle } from './profile';
 import { loadStaticRoute, routeBetween } from './routing';
-import { SCENARIOS, scenarioViaText, type ScenarioDef } from './scenarios';
+import { SCENARIOS, scenarioViaText, scenariosForKm, type ScenarioDef } from './scenarios';
 import { sampleAt, type LonLat, type RouteData } from './route';
 import { ScreenWakeLock } from './wakelock';
 import { BleCadenceSensor, type SensorState } from './ble';
@@ -46,12 +51,15 @@ const els = {
   btnSeed: $<HTMLButtonElement>('btn-seed'),
   btnClear: $<HTMLButtonElement>('btn-clear'),
   btnConnect: $<HTMLButtonElement>('btn-connect'),
+  btnMapCache: $<HTMLButtonElement>('btn-map-cache'),
+  mapCacheStatus: $('map-cache-status'),
   btnBleScan: $<HTMLButtonElement>('btn-ble-scan'),
   btnBleCancel: $<HTMLButtonElement>('btn-ble-cancel'),
   btnBleStop: $<HTMLButtonElement>('btn-ble-stop'),
   bleGuide: $('ble-guide'),
   bleWait: $('ble-wait'),
   scenarioPanel: $('scenario-panel'),
+  scenarioTabs: $('scenario-tabs'),
   scenarioList: $('scenario-list'),
   btnScenarioClose: $<HTMLButtonElement>('btn-scenario-close'),
   bleStatus: $('ble-status'),
@@ -369,6 +377,26 @@ const mapView = new MapView($('map'));
 const minimap = new MiniMap($('minimap'), $('minimap-map'));
 const sensor = new BleCadenceSensor();
 const wakeLock = new ScreenWakeLock();
+let mapCaching = false;
+
+async function initMapCacheStatus(): Promise<void> {
+  if (mapCaching) return;
+  const status = loadMapCacheStatus();
+  try {
+    const count = await cachedMapTileCount();
+    if (count > 0) {
+      const bytes = status && status.tiles === count ? status.bytes : 0;
+      els.mapCacheStatus.textContent =
+        bytes > 0
+          ? `キャッシュ済み: ${count}タイル（${(bytes / 1048576).toFixed(1)}MB）`
+          : `キャッシュ済み: ${count}タイル`;
+      return;
+    }
+  } catch {
+    /* ignore cache inspection errors */
+  }
+  els.mapCacheStatus.textContent = '未キャッシュ';
+}
 const pickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-pick]'));
 
 function updatePickButtons(): void {
@@ -474,6 +502,8 @@ function loadHistoryEntry(entry: HistoryEntry): void {
 
 let lastMiniAt = 0;
 let rideBleNotice: string | null = null;
+let selectedScenarioKm = 5;
+const SCENARIO_DISTANCES = Array.from(new Set(SCENARIOS.map((s) => s.km)));
 const MERCATOR_M_PER_PX_Z0 = 78271.543;
 const LOOKAHEAD_SCREEN_FRACTION = 0.28;
 
@@ -598,15 +628,30 @@ async function buildRouteFromSelection(): Promise<void> {
 }
 
 function renderScenarioList(): void {
+  els.scenarioTabs.innerHTML = '';
+  for (const km of SCENARIO_DISTANCES) {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = 'scenario-tab';
+    tab.dataset.scenarioKm = String(km);
+    tab.textContent = `${km}km`;
+    tab.classList.toggle('active', km === selectedScenarioKm);
+    tab.setAttribute('aria-pressed', String(km === selectedScenarioKm));
+    tab.addEventListener('click', () => {
+      selectedScenarioKm = km;
+      renderScenarioList();
+    });
+    els.scenarioTabs.appendChild(tab);
+  }
   els.scenarioList.innerHTML = '';
-  for (const def of SCENARIOS) {
+  for (const def of scenariosForKm(selectedScenarioKm)) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'scenario-item';
     btn.dataset.scenario = def.id;
     const km = document.createElement('span');
     km.className = 'scenario-km';
-    km.textContent = `${def.km}km`;
+    km.textContent = `${def.lengthKm.toFixed(1)}km`;
     const body = document.createElement('span');
     const title = document.createElement('span');
     title.className = 'scenario-title';
@@ -937,6 +982,7 @@ els.btnRideBle.addEventListener('click', () => {
 });
 
 els.btnSeed.addEventListener('click', () => {
+  renderScenarioList();
   els.scenarioPanel.classList.remove('hidden');
 });
 
@@ -965,6 +1011,30 @@ els.btnConnect.addEventListener('click', () => {
 els.btnBleScan.addEventListener('click', () => {
   els.bleGuide.classList.add('hidden');
   void sensor.connect();
+});
+
+els.btnMapCache.addEventListener('click', () => {
+  if (mapCaching) return;
+  mapCaching = true;
+  els.btnMapCache.disabled = true;
+  els.mapCacheStatus.textContent = 'キャッシュ中...';
+  void precacheNagoya((done, total, bytes) => {
+    els.mapCacheStatus.textContent = `キャッシュ中 ${done}/${total}（${(bytes / 1048576).toFixed(1)}MB）`;
+  })
+    .then((status) => {
+      els.mapCacheStatus.textContent =
+        status.tiles > 0
+          ? `キャッシュ済み: ${status.tiles}タイル（${(status.bytes / 1048576).toFixed(1)}MB）`
+          : 'キャッシュできませんでした';
+    })
+    .catch((e: unknown) => {
+      els.mapCacheStatus.textContent =
+        e instanceof Error ? `キャッシュ失敗: ${e.message}` : 'キャッシュ失敗';
+    })
+    .finally(() => {
+      mapCaching = false;
+      els.btnMapCache.disabled = false;
+    });
 });
 
 els.btnBleCancel.addEventListener('click', () => {
@@ -1149,4 +1219,12 @@ if (import.meta.env.DEV) {
 window.addEventListener('pagehide', () => {
   sensor.dispose();
 });
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch((e: unknown) => {
+      console.warn('service worker 登録失敗', e);
+    });
+  });
+}
+void initMapCacheStatus();
 requestAnimationFrame(frame);

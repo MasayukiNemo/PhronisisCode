@@ -224,6 +224,27 @@ button.wide {
   font-size: 15px;
 }
 
+.scenario-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.scenario-tabs button {
+  flex: 1;
+  min-width: 48px;
+  padding: 5px 4px;
+  font-size: 12px;
+}
+
+.scenario-tabs button.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+  font-weight: 700;
+}
+
 .scenario-list {
   margin-top: 8px;
   display: flex;

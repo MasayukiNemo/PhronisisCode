@@ -23,7 +23,7 @@ Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Blu
 ## 操作
 
 1. 始点は名古屋市瑞穂区田辺通四丁目17番地付近がデフォルト。地図クリックで設定する対象は「地図クリックで設定: 始点 / 終点」ボタンで切り替える（既定は終点）。「始点」を選んで地図をクリックすると始点を変更でき、終点が既にあればそのまま再ルート生成、なければ終点モードに戻る。ルート表示後の地図クリックは終点の変更になる
-   - 「シナリオ」を押すと 5/10/20/30/40/50km の固定シナリオ6本（タイトル・始点・経由地・終点・説明つき）が一覧で出る。選ぶと焼き込み済みルートを即読み込みする（BRouter不要）。コースは `public/scenarios/*.json`（経由地つきで生成した GeoJSON）。6本とも田辺通四丁目を始点に、名古屋城・徳川園・熱田神宮・一宮真清田神社・犬山城・岡崎城・豊田スタジアムなどを巡る
+   - 「シナリオ」を押すと距離タブ（5/10/20/30/40/50km）が出て、各距離に6本ずつ計36本の固定コースから選べる。一覧には実測距離・タイトル・「始点→経由地→終点」・説明を表示し、選ぶと焼き込み済みルートを即読み込みする（BRouter不要）。コースは `public/scenarios/<km>_<n>.json`（経由地つきで生成した GeoJSON、`tools/generate-scenarios.mjs` で再生成可能）。始点は田辺通四丁目、経由地・終点は名古屋城・徳川園・熱田神宮・大須観音・名古屋駅・平和公園・東山動植物園・一宮真清田神社・犬山城・小牧山・知立神社・津島神社・岡崎城・豊田スタジアムなど
 2. プレビューの「このコースを走る」を押す
 3. 走行:
    - 「CAD70を接続」を押すと、初回はガイドが出る（ペダルを2〜3回回して起こす → デバイスを選ぶ）。CAD70はスリープするため、選択中もペダルを回し続ける。デバイス選択をキャンセルしてもエラー扱いにしない
@@ -50,7 +50,7 @@ Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Blu
 |---|---|
 | `src/main.ts` | 画面遷移・HUD・入力・rAF ループ |
 | `src/map.ts` | MapLibre GL JS（OpenFreeMap liberty、3D 建物）・ルート描画・追従カメラ |
-| `src/routing.ts` | BRouter 自転車ルート取得・直線フォールバック・シード読込 |
+| `src/routing.ts` | BRouter 自転車ルート取得・直線フォールバック・シナリオ読込 |
 | `src/route.ts` | 距離・標高・方位・勾配の幾何計算 |
 | `src/model.ts` | 推定パワー・抵抗・平衡速度・仮想慣性（純粋関数） |
 | `src/engine.ts` | 走行シミュレーション（固定ステップ 1/30s） |
@@ -58,7 +58,9 @@ Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Blu
 | `src/sensors.ts` | キーボード/ゲームパッドのデモ入力源（タップ・長押し） |
 | `src/ble.ts` | CAD70 の Web Bluetooth 接続（記憶デバイスの待機ループ・自動再接続・CSC 通知） |
 | `src/profile.ts` | 標高プロファイル SVG |
-| `src/scenarios.ts` | シナリオ6本の定義（距離・タイトル・始点/経由地/終点・説明・ファイル） |
+| `src/scenarios.ts` | シナリオ36本（各距離6本）の定義（距離・タイトル・始点/経由地/終点・説明・実測距離・ファイル） |
+| `src/mapcache.ts` | 名古屋中心部の地図タイル先読み（Cache Storage、上限3000枚/50MB/4並列）と状態表示 |
+| `public/sw.js` | Service Worker。`tiles.openfreemap.org` の地図アセットをキャッシュ優先で返す |
 | `src/minimap.ts` | 右側ミニ地図（2つ目の MapLibre インスタンス、ルート線と現在位置、ラベル・3D建物なし） |
 | `src/wakelock.ts` | 走行中の Screen Wake Lock（画面消灯防止。非表示タブでは rAF が止まる制限は残る） |
 | `src/history.ts` | 始点・終点・ルートの履歴（最大10件、localStorage 永続化、重複排除、復元） |
@@ -79,7 +81,8 @@ Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Blu
 
 - 地図: MapLibre GL JS + OpenFreeMap（`https://tiles.openfreemap.org/styles/liberty`、3D 建物レイヤを含む）。© OpenFreeMap, © OpenMapTiles, Data from OpenStreetMap contributors
 - ルート生成: BRouter 公開サーバー `https://brouter.de/brouter`（profile=trekking）。コミュニティ運営・無保証のため、失敗時は直線の簡易コースにフォールバック
-- `public/scenarios/05.json`〜`50.json`: BRouter で経由地つき生成した固定シナリオ6本（5.00 / 10.36 / 20.10 / 29.16 / 38.07 / 50.80km）。始点は田辺通四丁目。2.5km超のコースは via ポイントを含む
+- `public/scenarios/<km>_<n>.json`: BRouter で経由地つき生成した固定シナリオ36本（各距離6本、実測は目標の±15%以内）。`node tools/generate-scenarios.mjs` で再生成できる
+- 地図キャッシュ: Service Worker（`public/sw.js`）が `tiles.openfreemap.org` の地図アセットをキャッシュ優先で扱う。設定パネルの「名古屋の地図をキャッシュ」で名古屋中心部（136.84〜137.05E / 35.07〜35.23N）の z9〜14 タイルを Cache Storage `vzfit-map-v1` に先読みする（実測159タイル・約35MB、OpenFreeMap のオフライン条件 3,000タイル/50MB/4並列以内。状態は localStorage `vzfit.mapcache.v1`）。ブラウザからは User-Agent を変更できないため標準のブラウザUAで取得する
 - `public/maplibre-gl-worker.mjs`: maplibre-gl 6.23.1 同梱のワーカーをコピーしたもの。`setWorkerUrl` で読み込み、`base: './'` の本番ビルド・GitHub Pages サブパスでも動くようにしている
 - 地図から駐車場の「P」アイコンと道路番号シールド（「30」等）を非表示（POI シンボルレイヤーの filter に parking 系クラス除外、shield レイヤーは visibility none）
 - 3D建物は liberty 既定の `fill-extrusion-opacity: 0.8` を 1 に変更して不透過で描画（遠景の半透過を解消）
@@ -89,10 +92,11 @@ Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Blu
 
 ## 既知の制限（骨格段階）
 
-- CAD70 の Web Bluetooth 実機確認は未実施（接続 UI・再接続ロジックは模擬デバイス＋自動テスト62件超で検証済み）
+- CAD70 の Web Bluetooth 実機確認は未実施（接続 UI・再接続ロジックは模擬デバイス＋自動テストで検証済み）
 - 非表示タブ（最小化）では rAF が止まり走行が進まない（Screen Wake Lock は実装済みだが、これは画面表示中の消灯防止のみでバックグラウンドのタイマー制限は解除しない）
 - GitHub Pages への実配信は未確認（`npm run build` と `npm run preview` で base './'・シナリオ・worker の動作は確認済み）
-- ble.ts の再接続ループ・KeyboardCadenceSource・main.ts の UI 配線は未単体テスト（ブラウザでの模擬検証のみ）
+- 自動テストは純粋ロジック・BLE状態機械・シナリオ定義・キャッシュ計算の67件。main.ts の DOM 配線とミニ地図はブラウザでの模擬検証のみ
+- 名古屋キャッシュは中心部の z9〜14 タイルのみ先読み。中心部外や未取得のグリフ・スプライトは、その場所を表示したときに Service Worker が随時キャッシュする
 - 走行結果の保存なし（リザルト表示のみ）
 - 住所検索・往復周回・変速・心拍・推定カロリーは非スコープ
 - 地図クリックで2点が近すぎる（5m未満）とルートは作られずエラー表示になる。5m以上でも近いと短いルートになる
