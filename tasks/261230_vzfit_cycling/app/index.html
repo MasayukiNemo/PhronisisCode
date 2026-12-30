@@ -55,9 +55,14 @@
 
         <div class="ride-top">
           <span id="ride-source" class="status" data-state="idle">デモ走行</span>
+          <button id="btn-minimap" type="button">ミニ地図: 小</button>
           <button id="btn-cam" type="button">視点</button>
           <button id="btn-info" type="button">推定モデル</button>
           <button id="btn-quit" type="button" class="ghost">終了</button>
+        </div>
+
+        <div id="minimap" class="minimap hidden" aria-label="ミニ地図">
+          <div id="minimap-map" class="minimap-map"></div>
         </div>
 
         <div id="model-info" class="panel model-info hidden"></div>
@@ -115,6 +120,27 @@
           </div>
           <div class="row">
             <button id="btn-cam-reset" type="button" class="ghost">既定値に戻す</button>
+          </div>
+          <div class="mm-settings">
+            <div class="mm-title">ミニ地図（右側）</div>
+            <div class="seg-row">
+              <span>表示</span>
+              <button type="button" data-mm-mode="small">小さめ</button>
+              <button type="button" data-mm-mode="large">大きめ</button>
+              <button type="button" data-mm-mode="none">なし</button>
+            </div>
+            <div class="mm-row">
+              <span class="mm-label">小さめ</span>
+              <label>幅<input id="mm-small-w" type="number" min="120" max="700" step="10" /></label>
+              <label>高さ<input id="mm-small-h" type="number" min="90" max="600" step="10" /></label>
+              <label>縮尺<input id="mm-small-z" type="number" min="10" max="21" step="0.1" /></label>
+            </div>
+            <div class="mm-row">
+              <span class="mm-label">大きめ</span>
+              <label>幅<input id="mm-large-w" type="number" min="120" max="700" step="10" /></label>
+              <label>高さ<input id="mm-large-h" type="number" min="90" max="600" step="10" /></label>
+              <label>縮尺<input id="mm-large-z" type="number" min="10" max="21" step="0.1" /></label>
+            </div>
           </div>
         </div>
         <div class="profile-wrap">

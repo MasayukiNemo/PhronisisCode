@@ -2,6 +2,7 @@ import './style.css';
 import { DEFAULT_START, MAP, MODEL } from './config';
 import { RideEngine } from './engine';
 import { MapView } from './map';
+import { MiniMap, type MiniMapSize } from './minimap';
 import { createProfile, type ProfileHandle } from './profile';
 import { loadSeedRoute, routeBetween } from './routing';
 import { sampleAt, type LonLat, type RouteData } from './route';
@@ -43,7 +44,14 @@ const els = {
   hudGrade: $('hud-grade'),
   hudTime: $('hud-time'),
   rideSource: $('ride-source'),
+  btnMinimap: $<HTMLButtonElement>('btn-minimap'),
   btnCam: $<HTMLButtonElement>('btn-cam'),
+  mmSmallW: $<HTMLInputElement>('mm-small-w'),
+  mmSmallH: $<HTMLInputElement>('mm-small-h'),
+  mmSmallZ: $<HTMLInputElement>('mm-small-z'),
+  mmLargeW: $<HTMLInputElement>('mm-large-w'),
+  mmLargeH: $<HTMLInputElement>('mm-large-h'),
+  mmLargeZ: $<HTMLInputElement>('mm-large-z'),
   btnInfo: $<HTMLButtonElement>('btn-info'),
   btnQuit: $<HTMLButtonElement>('btn-quit'),
   modelInfo: $('model-info'),
@@ -171,6 +179,83 @@ function loadPresets(): CamValues[] {
 
 const presets: CamValues[] = loadPresets();
 
+type MiniMapMode = 'none' | 'small' | 'large';
+
+interface MiniMapSettings {
+  mode: MiniMapMode;
+  small: MiniMapSize;
+  large: MiniMapSize;
+}
+
+const MINIMAP_KEY = 'vzfit.minimap.v1';
+const DEFAULT_MINIMAP: MiniMapSettings = {
+  mode: 'small',
+  small: { width: 220, height: 160, zoom: 15.2 },
+  large: { width: 380, height: 280, zoom: 16.0 },
+};
+
+function normalizeMiniSize(v: unknown, fallback: MiniMapSize): MiniMapSize {
+  if (!v || typeof v !== 'object') return { ...fallback };
+  const c = v as Record<string, unknown>;
+  return {
+    width: Math.round(clampNumber(numOr(c.width, fallback.width), 120, 700)),
+    height: Math.round(clampNumber(numOr(c.height, fallback.height), 90, 600)),
+    zoom: Math.round(clampNumber(numOr(c.zoom, fallback.zoom), 10, 21) * 100) / 100,
+  };
+}
+
+function loadMiniSettings(): MiniMapSettings {
+  try {
+    const raw = localStorage.getItem(MINIMAP_KEY);
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<MiniMapSettings> | null;
+      const pm = p?.mode;
+      const mode: MiniMapMode = pm === 'large' || pm === 'none' ? pm : 'small';
+      return {
+        mode,
+        small: normalizeMiniSize(p?.small, DEFAULT_MINIMAP.small),
+        large: normalizeMiniSize(p?.large, DEFAULT_MINIMAP.large),
+      };
+    }
+  } catch {
+    /* ignore malformed storage */
+  }
+  return {
+    mode: DEFAULT_MINIMAP.mode,
+    small: { ...DEFAULT_MINIMAP.small },
+    large: { ...DEFAULT_MINIMAP.large },
+  };
+}
+
+const miniSettings = loadMiniSettings();
+const mmModeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-mm-mode]'));
+
+function saveMiniSettings(): void {
+  try {
+    localStorage.setItem(MINIMAP_KEY, JSON.stringify(miniSettings));
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+function activeMiniSize(): MiniMapSize {
+  return miniSettings.mode === 'large' ? miniSettings.large : miniSettings.small;
+}
+
+function syncMiniControls(): void {
+  els.mmSmallW.value = String(miniSettings.small.width);
+  els.mmSmallH.value = String(miniSettings.small.height);
+  els.mmSmallZ.value = String(miniSettings.small.zoom);
+  els.mmLargeW.value = String(miniSettings.large.width);
+  els.mmLargeH.value = String(miniSettings.large.height);
+  els.mmLargeZ.value = String(miniSettings.large.zoom);
+  const label = miniSettings.mode === 'small' ? '小' : miniSettings.mode === 'large' ? '大' : 'なし';
+  els.btnMinimap.textContent = `ミニ地図: ${label}`;
+  for (const btn of mmModeButtons) {
+    btn.classList.toggle('active', btn.dataset.mmMode === miniSettings.mode);
+  }
+}
+
 function buildingLabel(v: number): string {
   return v <= 0 ? '建物なし' : v < 1 ? '建物低' : '建物通常';
 }
@@ -218,7 +303,32 @@ function readCamInputs(): void {
 }
 
 const mapView = new MapView($('map'));
+const minimap = new MiniMap($('minimap'), $('minimap-map'));
 const sensor = new BleCadenceSensor();
+
+let lastMiniAt = 0;
+
+function syncMiniVisibility(): void {
+  const r = route;
+  const show =
+    screen === 'ride' &&
+    r !== null &&
+    miniSettings.mode !== 'none' &&
+    els.camPanel.classList.contains('hidden');
+  if (!show || !r) {
+    minimap.hide();
+    return;
+  }
+  let center: [number, number];
+  if (engine) {
+    const pos = engine.position();
+    center = [pos.lon, pos.lat];
+  } else {
+    center = [r.points[0].lon, r.points[0].lat];
+  }
+  minimap.setRoute(r);
+  minimap.show(activeMiniSize(), center);
+}
 
 function fmtTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -350,6 +460,8 @@ function startRide(): void {
   els.rideSource.dataset.state = usingBle ? 'connected' : 'idle';
 
   mapView.enterRide(route);
+  minimap.setRoute(route);
+  syncMiniVisibility();
   // Start from a flatter, wider camera and glide into the ride view instead of cutting.
   Object.assign(camNow, cam);
   camNow.pitch = Math.min(cam.pitch, 40);
@@ -415,6 +527,7 @@ function finishRide(): void {
   els.ride.classList.add('hidden');
   els.setup.classList.add('hidden');
   els.result.classList.remove('hidden');
+  syncMiniVisibility();
 }
 
 function backToSetup(): void {
@@ -424,6 +537,7 @@ function backToSetup(): void {
   els.result.classList.add('hidden');
   els.setup.classList.remove('hidden');
   mapView.leaveRide();
+  syncMiniVisibility();
   if (route) {
     if (start) mapView.setMarkers(start, end);
     mapView.drawRoute(route);
@@ -488,6 +602,11 @@ function frame(now: number): void {
     }
     if (guard >= 8) acc = 0;
     updateCamera();
+    if (now - lastMiniAt > 80) {
+      lastMiniAt = now;
+      const pos = engine.position();
+      minimap.update(pos.lon, pos.lat, activeMiniSize().zoom);
+    }
     if (now - lastHudAt > 66) {
       lastHudAt = now;
       updateHudNow();
@@ -545,7 +664,68 @@ els.btnCam.addEventListener('click', () => {
     renderPresetRows();
     applyBuilding();
   }
+  syncMiniVisibility();
 });
+
+els.btnMinimap.addEventListener('click', () => {
+  miniSettings.mode =
+    miniSettings.mode === 'small' ? 'large' : miniSettings.mode === 'large' ? 'none' : 'small';
+  saveMiniSettings();
+  syncMiniControls();
+  syncMiniVisibility();
+});
+
+for (const btn of mmModeButtons) {
+  btn.addEventListener('click', () => {
+    const m = btn.dataset.mmMode;
+    if (m !== 'small' && m !== 'large' && m !== 'none') return;
+    miniSettings.mode = m;
+    saveMiniSettings();
+    syncMiniControls();
+    syncMiniVisibility();
+  });
+}
+
+function readMiniSizeInputs(): void {
+  miniSettings.small = normalizeMiniSize(
+    {
+      width: Number(els.mmSmallW.value),
+      height: Number(els.mmSmallH.value),
+      zoom: Number(els.mmSmallZ.value),
+    },
+    miniSettings.small,
+  );
+  miniSettings.large = normalizeMiniSize(
+    {
+      width: Number(els.mmLargeW.value),
+      height: Number(els.mmLargeH.value),
+      zoom: Number(els.mmLargeZ.value),
+    },
+    miniSettings.large,
+  );
+  saveMiniSettings();
+  syncMiniControls();
+  if (
+    screen === 'ride' &&
+    miniSettings.mode !== 'none' &&
+    els.camPanel.classList.contains('hidden')
+  ) {
+    minimap.applySize(activeMiniSize());
+  }
+}
+
+for (const input of [
+  els.mmSmallW,
+  els.mmSmallH,
+  els.mmSmallZ,
+  els.mmLargeW,
+  els.mmLargeH,
+  els.mmLargeZ,
+]) {
+  input.addEventListener('change', () => {
+    readMiniSizeInputs();
+  });
+}
 
 for (const input of [els.camPitch, els.camZoom, els.camLook, els.camPad]) {
   input.addEventListener('input', () => {
@@ -606,6 +786,7 @@ els.btnBack.addEventListener('click', () => {
 renderModelInfo();
 syncCamInputs();
 renderPresetRows();
+syncMiniControls();
 applyBuilding();
 mapView.setMarkers(start, null);
 els.setupHint.textContent = DEFAULT_HINT;
