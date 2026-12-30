@@ -29,10 +29,12 @@ export const ROUTING = {
   seedUrl: 'seed/nagoya.json',
 } as const;
 
-/** Default start: 名古屋市瑞穂区田辺通四丁目17番地付近（国土地理院 住所検索の座標） */
+/** Default start: 名古屋市瑞穂区田辺通四丁目17番地付近。
+ * 住所検索の代表点（136.947083, 35.12455）だと BRouter が開始直後にUターンするため、
+ * 同じ街区の西約25m（136.9468, 35.1245）を始点にしてUターンを避けている。 */
 export const DEFAULT_START = {
-  lon: 136.947083,
-  lat: 35.12455,
+  lon: 136.9468,
+  lat: 35.1245,
   label: '名古屋市瑞穂区田辺通四丁目17付近',
 } as const;
 
@@ -40,9 +42,9 @@ export const MAP = {
   styleUrl: 'https://tiles.openfreemap.org/styles/liberty',
   initialCenter: [DEFAULT_START.lon, DEFAULT_START.lat] as [number, number],
   initialZoom: 14.6,
-  rideZoom: 19.6,
-  ridePitch: 71,
-  lookAheadM: 10,
+  rideZoom: 19.8,
+  ridePitch: 81,
+  lookAheadM: 6,
   /** Top padding shifts the vanishing point down, putting the rider in the lower part of the screen. */
-  rideTopPad: 300,
+  rideTopPad: 200,
 } as const;

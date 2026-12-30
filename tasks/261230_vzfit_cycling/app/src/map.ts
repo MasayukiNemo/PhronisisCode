@@ -1,4 +1,10 @@
-import { LngLatBounds, Map as MlMap, Marker, type GeoJSONSource } from 'maplibre-gl';
+import {
+  LngLatBounds,
+  Map as MlMap,
+  Marker,
+  type FilterSpecification,
+  type GeoJSONSource,
+} from 'maplibre-gl';
 import type { Feature, FeatureCollection, LineString } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAP } from './config';
@@ -49,6 +55,7 @@ export class MapView {
     });
     this.map.on('load', () => {
       this.styleReady = true;
+      this.hideParkingPois();
       if (this.pendingRoute) {
         const route = this.pendingRoute;
         this.pendingRoute = null;
@@ -75,6 +82,36 @@ export class MapView {
     for (const h of handlers) {
       if (enabled) h.enable();
       else h.disable();
+    }
+  }
+
+  /** Remove the blue "P" parking icons from the POI symbol layers. */
+  private hideParkingPois(): void {
+    const layers = this.map.getStyle().layers ?? [];
+    const exclude: FilterSpecification = [
+      '!',
+      [
+        'match',
+        ['get', 'class'],
+        'parking',
+        true,
+        'parking_entrance',
+        true,
+        'parking_garage',
+        true,
+        'bicycle_parking',
+        true,
+        false,
+      ],
+    ];
+    for (const layer of layers) {
+      if (layer.type !== 'symbol' || typeof layer.id !== 'string') continue;
+      const sourceLayer = (layer as { 'source-layer'?: string })['source-layer'];
+      if (sourceLayer !== 'poi') continue;
+      const filter = layer.filter
+        ? (['all', layer.filter, exclude] as FilterSpecification)
+        : exclude;
+      this.map.setFilter(layer.id, filter);
     }
   }
 
