@@ -40,7 +40,9 @@ export const MAP = {
   styleUrl: 'https://tiles.openfreemap.org/styles/liberty',
   initialCenter: [DEFAULT_START.lon, DEFAULT_START.lat] as [number, number],
   initialZoom: 14.6,
-  rideZoom: 17.4,
-  ridePitch: 76,
-  lookAheadM: 32,
+  rideZoom: 19.6,
+  ridePitch: 71,
+  lookAheadM: 10,
+  /** Top padding shifts the vanishing point down, putting the rider in the lower part of the screen. */
+  rideTopPad: 300,
 } as const;

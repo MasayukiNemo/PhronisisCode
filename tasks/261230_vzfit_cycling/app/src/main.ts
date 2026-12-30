@@ -88,6 +88,13 @@ let lastCamAt = 0;
 let lastHudAt = 0;
 let lastPadCheck = 0;
 let lastPadText = '';
+/** Ride camera tuning (defaults from config; exposed in dev as window.__vz.cam). */
+const cam = {
+  pitch: MAP.ridePitch,
+  zoom: MAP.rideZoom,
+  lookAhead: MAP.lookAheadM,
+  topPad: MAP.rideTopPad,
+};
 
 const mapView = new MapView($('map'));
 const sensor = new BleCadenceSensor();
@@ -231,8 +238,8 @@ function updateCamera(force = false): void {
   if (!force && now - lastCamAt < 50) return;
   lastCamAt = now;
   const pos = engine.position();
-  const look = sampleAt(route, Math.min(route.total, engine.s + MAP.lookAheadM));
-  mapView.updateRide(pos, pos.heading, look);
+  const look = sampleAt(route, Math.min(route.total, engine.s + cam.lookAhead));
+  mapView.updateRide(pos, pos.heading, look, cam.pitch, cam.zoom, cam.topPad);
 }
 
 function updateHudNow(): void {
@@ -393,6 +400,6 @@ renderModelInfo();
 mapView.setMarkers(start, null);
 els.setupHint.textContent = DEFAULT_HINT;
 if (import.meta.env.DEV) {
-  (window as unknown as { __vz?: unknown }).__vz = { map: mapView.map, mapView };
+  (window as unknown as { __vz?: unknown }).__vz = { map: mapView.map, mapView, cam };
 }
 requestAnimationFrame(frame);

@@ -170,13 +170,21 @@ export class MapView {
     }
   }
 
-  updateRide(rider: LonLat, heading: number, center: LonLat): void {
+  updateRide(
+    rider: LonLat,
+    heading: number,
+    center: LonLat,
+    pitch: number,
+    zoom: number,
+    topPaddingPx: number,
+  ): void {
     this.riderMarker?.setLngLat([rider.lon, rider.lat]).setRotation(heading);
     this.map.jumpTo({
       center: [center.lon, center.lat],
       bearing: heading,
-      pitch: MAP.ridePitch,
-      zoom: MAP.rideZoom,
+      pitch,
+      zoom,
+      padding: { top: topPaddingPx, bottom: 0, left: 0, right: 0 },
     });
   }
 
