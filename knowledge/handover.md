@@ -46,6 +46,7 @@ hooks/                              # pre-commit/pre-push + python_run.sh/utf8_c
 | 2027-01-01 | VZfitフリー走行の追補修正（タイル境界停止・オートクルーズ既定OFF） | 根本さん実機指摘2件を修正。タイル境界停止は `querySourceFeatures` のビューポート依存＋フロンティア停車によるデッドロックが原因で、周辺z14 3×3を直接fetchし `@mapbox/vector-tile`+`pbf` でデコードする `src/road_tiles.ts` と `prefetchMainRoadTilesAround` を追加（失敗タイルはキャッシュ削除で再試行）。オートクルーズは既定OFF（`autoCruiseDefault=false`）にし、既定は手動ペダル（↑/A）、Y/Cで任意ON。テスト219件/23ファイル・typecheck/build/health 5/5 PASS、previewブラウザで既定停止→↑加速→C巡航ON、dev=15で1.53km走行しタイル境界越え・新規エラー0を実測。Hayato追補WARN→必須1点（空キャッシュ恒久化）修正→再ゲートPASS。task: tasks/261231_vzfit_free_ride、tasks/261230_vzfit_cycling。詳細 `knowledge/session_log/20270101_vzfit_free_ride_fix.md` |
 | 2027-01-01 | VZfitフリー走行中心の6神コードレビュー | フリー走行と周辺接続をGaia/Hermes/Daedalus/Artemis/Metis/Athenaで読み取り専用レビューし、Kaiが裏取りして `tasks/270101_vzfit_free_ride_review/review.md` に統合。P0なし・P1 8件・P2 24項目。P1は空タイル恒久待機、uturnStreakの復帰不能/上限未発火（Kai一時テストで再現）、壊れたHTTP200/空200のSW固定化、先読みバックオフなし・9並列・キャッシュ無制限、9タイル一括デコード約112msと500ms queryMainRoads、開始待ち最悪約155秒・キャンセル不可、案内二重ソース、Spaceキー横取り。typecheck PASS・219件/23ファイル PASS・health 5/5、Hayato WARN（件数表記のみ）→修正。コード修正は次タスク。task: tasks/270101_vzfit_free_ride_review。詳細 `knowledge/session_log/20270101_vzfit_free_ride_review.md` |
 | 2027-01-01 | VZfitフリー走行レビュー指摘の修正（P1全件＋主要P2） | review.mdのP1 8件と主要P2を実装。空タイルloaded集合、uturnStreakのセグメント進展判定（新道路再開・複数行き止まり上限）、壊れたHTTP200/SW固定化対策（v3・Content-Type・3000件・旧版掃除）、先読み4並列/指数バックオフ/429/LRU、開始12秒締切・中止/Esc・原因別文言、案内一本化、Space操作要素委譲。主要P2のプロファイル窓・ミニ地図ゲージ・交通再投影・CAD70巡航OFF・ダイアログa11y・ヒント純粋関数・タッチ制限明記・frame例外境界・history/quicksave free拒否・RouteData.revision・engine停止中統計・ドキュメント/依存固定も実施。テスト234件/23ファイル PASS（+15）、typecheck/build/health 5/5 PASS、previewブラウザで既定手動・一時停止・1.72km境界越え・リザルト・設定復帰・新規エラー0。Hayato初回FAIL（軌跡表）→修正PASS。task: tasks/270101_vzfit_free_ride_fixes。詳細 `knowledge/session_log/20270101_vzfit_free_ride_fixes.md` |
+| 2027-01-01 | VZfitフリー走行の右左折フィードバックと折り返し追補 | 実機報告「右左折指示が聞いているかわかりづらい」「折り返し無限往復」に対応。分岐選択を150m手前より先も受付、Flash通知・ガイド「（選択中）」＋オレンジ枠・遠方でも選択中ヒント・同一/不可/無分岐通知を追加。折り返しは `uturnCap:1`・`uturnNodeCap:2`・`uturnBlocked` で連続1回＋同一ノード上限に強化し、走行中の新規タイル追加で上限がリセットされないよう変更。テスト235件/23ファイル PASS、typecheck/build/health 5/5 PASS、ブラウザでフィードバック確認・新規エラー0。実データ模擬走行では無限往復未再現（旧ビルド/キャッシュの可能性、再現位置共有待ち）。Hayato PASS。task: tasks/270101_vzfit_free_ride_uturn_feedback。詳細 `knowledge/session_log/20270101_vzfit_turn_uturn.md` |
 
 ## 残課題
 
@@ -54,7 +55,7 @@ hooks/                              # pre-commit/pre-push + python_run.sh/utf8_c
 - リッチWeb UI版の実機確認（リッチな見た目・マウス完走）は根本さん側
 - VZfit（tasks/261230_vzfit_cycling）: CAD70実機でのローカルブリッジ接続・停止時減速の再確認、上り坂速度の体感確認、Mac実機での実行/Bluetooth確認が残り
 - VZfitフリー走行: 実機ゲームパッド各機種/OS・実機CAD70併用・実時間10分超のメモリ/描画・オフライン未キャッシュ地域・別地域の道路密度・GitHub Pages実配信は未確認
-- VZfitフリー走行の残課題: `FreeRideSession`抽出、Worker化、アプリシェルprecache/manifest、第三者通知ファイル、bfcache復帰時のBLE/ブリッジ再開、高緯度スナップ、失敗タイル404系の再試行除外、main.ts統合テストの常設化は未実施。実機Pad各機種/OS・実機CAD70・オフライン実機・Safariは未確認
+- VZfitフリー走行の残課題: `FreeRideSession`抽出、Worker化、アプリシェルprecache/manifest、第三者通知ファイル、bfcache復帰時のBLE/ブリッジ再開、高緯度スナップ、失敗タイル404系の再試行除外、main.ts統合テストの常設化は未実施。実機Pad各機種/OS・実機CAD70・オフライン実機・Safariは未確認。右左折/折り返し追補後も実機で無限往復が再発する場合は開始地点・時刻を聞いて追加調査する
 
 ## 運用メモ
 
