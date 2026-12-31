@@ -147,13 +147,51 @@ describe('routeBetween start U-turn auto adjustment', () => {
         ),
       );
       const pending = routeBetween(START, END);
-      await vi.advanceTimersByTimeAsync(20000);
+      await vi.advanceTimersByTimeAsync(40000);
       const result = await pending;
       expect(result.route?.source).toBe('fallback');
       expect(result.warning).toContain('タイムアウト');
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('falls back to OSRM bike when BRouter returns 403', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('brouter.de')) {
+        return { ok: false, status: 403 } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          code: 'Ok',
+          routes: [
+            {
+              distance: 420,
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [136.9469, 35.1245],
+                  [136.946, 35.125],
+                  [136.944, 35.1255],
+                ],
+              },
+            },
+          ],
+        }),
+      } as unknown as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await routeBetween(START, END);
+    expect(result.route?.source).toBe('osrm');
+    expect(result.warning).toContain('OSRM');
+    expect(result.warning).not.toContain('直線');
+    expect(result.route!.total).toBeGreaterThan(100);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[1][0])).toContain('routing.openstreetmap.de');
   });
 
   it('propagates a caller abort instead of falling back', async () => {

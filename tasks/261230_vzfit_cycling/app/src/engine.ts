@@ -1,5 +1,9 @@
-import { MODEL } from './config';
-import { advanceSpeed, equilibriumSpeed, powerFromCadence } from './model';
+import { DEVELOPMENT, MODEL } from './config';
+import {
+  advanceSpeed,
+  equilibriumSpeedWithDevelopment,
+  powerFromCadence,
+} from './model';
 import { gradeAt, pointAt, routeHasElevation, type RouteData, type RoutePoint } from './route';
 
 /** Ride simulation: cadence in, distance along the route out. */
@@ -14,10 +18,13 @@ export class RideEngine {
   elapsed = 0;
   finished = false;
   maxV = 0;
+  /** Meters advanced per pedal revolution on flat ground (user setting). */
+  developmentM: number;
   private cadenceSum = 0;
 
-  constructor(route: RouteData) {
+  constructor(route: RouteData, developmentM: number = DEVELOPMENT.defaultM) {
     this.route = route;
+    this.developmentM = developmentM;
     this.hasElevation = routeHasElevation(route);
     this.reset();
   }
@@ -46,7 +53,7 @@ export class RideEngine {
 
     this.powerW = powerFromCadence(this.cadence);
     this.grade = gradeAt(this.route, this.s, MODEL.gradeWindowM, MODEL.gradeClamp, this.hasElevation);
-    const vEq = equilibriumSpeed(this.powerW, this.grade);
+    const vEq = equilibriumSpeedWithDevelopment(this.cadence, this.grade, this.developmentM);
     let v = advanceSpeed(this.v, vEq, dt);
     if (this.cadence < 1 && v < MODEL.stopSpeedMps) v = 0;
     this.v = v;

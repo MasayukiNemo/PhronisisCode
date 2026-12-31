@@ -109,6 +109,66 @@ export async function fetchBrouterRoute(
   return route;
 }
 
+async function fetchOsrmRoute(start: LonLat, end: LonLat, signal?: AbortSignal): Promise<RouteData> {
+  const coords =
+    `${start.lon.toFixed(6)},${start.lat.toFixed(6)};` + `${end.lon.toFixed(6)},${end.lat.toFixed(6)}`;
+  const url =
+    `${ROUTING.osrmBikeUrl}/${coords}` +
+    '?overview=full&geometries=geojson&alternatives=false&steps=false';
+  let json: unknown;
+  try {
+    json = await fetchJsonWithTimeout(
+      url,
+      async (res) => {
+        if (!res.ok) throw new RoutingError(`OSRM HTTP ${res.status}`);
+        try {
+          return (await res.json()) as unknown;
+        } catch {
+          throw new RoutingError('OSRM の応答を解釈できません');
+        }
+      },
+      signal,
+    );
+  } catch (e) {
+    if (isAbortError(e)) throw e;
+    if (e instanceof RoutingError) throw e;
+    if (e instanceof DOMException && e.name === 'TimeoutError') {
+      throw new RoutingError('OSRM が応答しません（タイムアウト）');
+    }
+    throw new RoutingError('OSRM に接続できません');
+  }
+  const route = (
+    json as {
+      code?: string;
+      routes?: Array<{ geometry?: { coordinates?: unknown }; distance?: number }>;
+    }
+  ).routes?.[0];
+  if (!route?.geometry?.coordinates) throw new RoutingError('OSRM からルートが返りませんでした');
+  const points = parseElevation(route.geometry.coordinates);
+  return buildRoute(points, 'osrm', 'OSRM 自転車ルート');
+}
+
+/** Try BRouter first; when it is unavailable (403/429/timeout/5xx) fall back to FOSSGIS OSRM bike. */
+async function fetchCyclingRoute(
+  start: LonLat,
+  end: LonLat,
+  signal?: AbortSignal,
+): Promise<RouteData> {
+  try {
+    return await fetchBrouterRoute(start, end, signal);
+  } catch (e) {
+    if (isAbortError(e)) throw e;
+    const brouterErr = e instanceof Error ? e.message : 'BRouter に接続できません';
+    try {
+      return await fetchOsrmRoute(start, end, signal);
+    } catch (e2) {
+      if (isAbortError(e2)) throw e2;
+      const osrmErr = e2 instanceof Error ? e2.message : 'OSRM に接続できません';
+      throw new RoutingError(`${brouterErr}／${osrmErr}`);
+    }
+  }
+}
+
 /** Last-resort route: a straight line (no elevation, no roads). Requires distinct points. */
 function straightRoute(start: LonLat, end: LonLat): RouteData {
   const points: TrackPoint[] = [];
@@ -162,7 +222,7 @@ async function tryAdjustStart(
 ): Promise<RouteResult | null> {
   for (const cand of startUturnCandidates(original.points)) {
     try {
-      const route = await fetchBrouterRoute(cand, end, signal);
+      const route = await fetchCyclingRoute(cand, end, signal);
       if (hasStartUturn(route.points)) continue;
       if (route.total > original.total * 1.15 + 50) continue;
       const adjustedStart: LonLat = { lon: route.points[0].lon, lat: route.points[0].lat };
@@ -205,7 +265,7 @@ export async function routeBetween(
   }
   let first: RouteData;
   try {
-    first = await fetchBrouterRoute(start, end, signal);
+    first = await fetchCyclingRoute(start, end, signal);
   } catch (e) {
     if (isAbortError(e)) throw e;
     const reason = e instanceof Error ? e.message : 'ルート生成に失敗しました';
@@ -217,13 +277,21 @@ export async function routeBetween(
   // BRouter can leave the road and loop back (one-way/turn detours). Strip such loops first.
   const trimmedFirst = applyEndpointTrim(first);
   first = trimmedFirst.route;
-  const trimWarning = trimmedFirst.warning;
+  const fallbackNote =
+    first.source === 'osrm'
+      ? 'BRouterの代わりにOSRMの自転車ルートを表示しています（標高データなし）'
+      : undefined;
+  const trimWarning = [fallbackNote, trimmedFirst.warning].filter(Boolean).join(' / ') || undefined;
 
   if (hasStartUturn(first.points)) {
     const fixed = await tryAdjustStart(start, end, first, signal);
     if (fixed && fixed.route) {
       const trimmedFixed = applyEndpointTrim(fixed.route);
-      const warnings = [trimWarning, trimmedFixed.warning, fixed.warning].filter(
+      const fixedNote =
+        fixed.route.source === 'osrm'
+          ? 'BRouterの代わりにOSRMの自転車ルートを表示しています（標高データなし）'
+          : undefined;
+      const warnings = [trimWarning, fixedNote, trimmedFixed.warning, fixed.warning].filter(
         (w): w is string => Boolean(w),
       );
       return {

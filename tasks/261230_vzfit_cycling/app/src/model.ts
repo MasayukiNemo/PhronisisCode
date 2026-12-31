@@ -37,6 +37,27 @@ export function equilibriumSpeed(powerW: number, grade: number, m: ModelParams =
   return Math.min(hi, m.maxEqSpeedMps);
 }
 
+/**
+ * Equilibrium speed with a user-set drivetrain development (meters per pedal revolution).
+ * On flat ground speed is exactly cadence/60 * development. Slopes keep the resistance ratio
+ * of the power model: uphill is slower, downhill is faster, capped at maxEqSpeedMps.
+ */
+export function equilibriumSpeedWithDevelopment(
+  cadenceRpm: number,
+  grade: number,
+  developmentM: number,
+  m: ModelParams = MODEL,
+): number {
+  const cad = Math.max(0, Math.min(m.maxCadenceRpm, cadenceRpm));
+  if (cad <= 0 || developmentM <= 0) return 0;
+  const flatSpeed = (cad / 60) * developmentM;
+  const power = powerFromCadence(cad, m);
+  const flatEq = equilibriumSpeed(power, 0, m);
+  if (flatEq <= 0) return Math.min(flatSpeed, m.maxEqSpeedMps);
+  const gradeFactor = equilibriumSpeed(power, grade, m) / flatEq;
+  return Math.min(m.maxEqSpeedMps, flatSpeed * gradeFactor);
+}
+
 /** Approach the equilibrium speed with a time constant (virtual inertia). */
 export function advanceSpeed(
   speedMps: number,

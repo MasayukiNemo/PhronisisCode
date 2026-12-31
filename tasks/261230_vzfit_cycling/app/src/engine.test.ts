@@ -49,4 +49,16 @@ describe('RideEngine', () => {
     for (let i = 0; i < 400; i++) e.update(MODEL.stepSec, 0);
     expect(e.v).toBeLessThan(0.2);
   });
+
+  it('uses the configured meters-per-revolution to scale flat speed', () => {
+    const slow = new RideEngine(shortRoute(), 4.0);
+    const fast = new RideEngine(shortRoute(), 8.0);
+    for (let i = 0; i < 300; i++) {
+      slow.update(MODEL.stepSec, 90);
+      fast.update(MODEL.stepSec, 90);
+    }
+    // Flat equilibrium: 90rpm = 1.5 rev/s -> 6.0 m/s and 12.0 m/s.
+    expect(slow.v).toBeCloseTo(6.0, 1);
+    expect(fast.v).toBeCloseTo(12.0, 1);
+  });
 });

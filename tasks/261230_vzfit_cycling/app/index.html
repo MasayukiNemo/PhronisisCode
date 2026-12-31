@@ -37,6 +37,12 @@
             <button id="btn-map-cache" type="button">名古屋の地図をキャッシュ</button>
             <span id="map-cache-status" class="status">未キャッシュ</span>
           </div>
+          <div class="row dev-row">
+            <label for="dev-m">1漕ぎの進み</label>
+            <input id="dev-m" type="number" min="1.5" max="15" step="0.1" inputmode="decimal" />
+            <span>m/回転</span>
+            <span id="dev-hint" class="status" aria-live="polite"></span>
+          </div>
           <p class="tiny">
             CAD70はスリープする。「ペダルを回して起こす → デバイスを選ぶ」の順。未接続のデモ走行は ↑ / パッドA
             を一定リズムでタップ（長押し90rpm）

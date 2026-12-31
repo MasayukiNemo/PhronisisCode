@@ -1,6 +1,12 @@
 import './style.css';
 import { setWorkerUrl } from 'maplibre-gl';
 import { CAM_LIMITS, DEFAULT_START, MAP, MODEL } from './config';
+import {
+  flatSpeedKmh,
+  loadDevelopment,
+  normalizeDevelopment,
+  saveDevelopment,
+} from './development';
 import { RideEngine } from './engine';
 import {
   entryToRoute,
@@ -76,6 +82,8 @@ const els = {
   btnConnect: $<HTMLButtonElement>('btn-connect'),
   btnMapCache: $<HTMLButtonElement>('btn-map-cache'),
   mapCacheStatus: $('map-cache-status'),
+  devInput: $<HTMLInputElement>('dev-m'),
+  devHint: $('dev-hint'),
   btnBleScan: $<HTMLButtonElement>('btn-ble-scan'),
   btnBleCancel: $<HTMLButtonElement>('btn-ble-cancel'),
   btnBleStop: $<HTMLButtonElement>('btn-ble-stop'),
@@ -147,6 +155,7 @@ type SourceLabel = Record<RouteData['source'], string>;
 
 const SOURCE_LABEL: SourceLabel = {
   brouter: 'BRouter',
+  osrm: 'OSRM',
   seed: 'サンプル',
   scenario: 'シナリオ',
   fallback: '簡易（直線）',
@@ -427,6 +436,7 @@ function readCamInputs(): void {
 
 let mapMode: MapMode = loadMapMode();
 let mapQuality: MapQuality = loadMapQuality();
+let developmentM: number = loadDevelopment();
 let rideFps: RideFps = loadRideFps();
 /** Timestamp of the last ride render; used to pace frames at rideFps (default 30fps). */
 let lastRideRenderAt = 0;
@@ -670,14 +680,32 @@ function renderModelInfo(): void {
   const m = MODEL;
   els.modelInfo.innerHTML =
     `<h3>推定モデル（実測はケイデンスと時間のみ）</h3>` +
-    `<p>推定パワー: P = ${m.pRefW}W × min(ケイデンス, ${m.maxCadenceRpm}) / ${m.refCadenceRpm}</p>` +
+    `<p>1漕ぎの進み: ${developmentM.toFixed(1)} m/回転（設定で変更可）。平坦時の速度 = ケイデンス/60 × ${developmentM.toFixed(1)} m/秒換算（60rpm ${flatSpeedKmh(60, developmentM).toFixed(1)}km/h、90rpm ${flatSpeedKmh(90, developmentM).toFixed(1)}km/h、上限 ${Math.round(m.maxEqSpeedMps * 3.6)}km/h）</p>` +
+    `<p>勾配: パワー仮定の抵抗比（下の F）で平坦時速度を補正（登りは遅く、下りは速く）</p>` +
+    `<p>推定パワー（参考値）: P = ${m.pRefW}W × min(ケイデンス, ${m.maxCadenceRpm}) / ${m.refCadenceRpm}</p>` +
     `<p>抵抗: F = m g sinθ + Crr m g cosθ + ½ ρ CdA v²</p>` +
-    `<p>平衡速度: P/v = F を満たす v（上限 ${Math.round(m.maxEqSpeedMps * 3.6)}km/h）</p>` +
     `<p>慣性: 平衡速度へ時定数 τ で追従（加速 ${m.tauAccelSec}秒 / 惰性 ${m.tauCoastSec}秒）</p>` +
     `<p>定数: m=${m.massKg}kg, Crr=${m.crr}, CdA=${m.cda}, ρ=${m.rho}, g=${m.g}` +
     `／勾配は ±${Math.round(m.gradeClamp * 100)}% クランプ、前方 ${m.gradeWindowM}m 平均</p>` +
     `<p>センサー: 通知が ${m.cadenceTimeoutMs / 1000} 秒途切れたら 0rpm、ケイデンス平滑 τ=${m.cadenceEmaTauSec}秒</p>`;
 }
+
+function syncDevelopment(): void {
+  els.devInput.value = developmentM.toFixed(1);
+  els.devHint.textContent =
+    `60rpm≒${flatSpeedKmh(60, developmentM).toFixed(1)}km/h` +
+    ` / 90rpm≒${flatSpeedKmh(90, developmentM).toFixed(1)}km/h`;
+}
+
+function readDevelopment(): void {
+  developmentM = normalizeDevelopment(els.devInput.value);
+  saveDevelopment(developmentM);
+  syncDevelopment();
+  if (engine) engine.developmentM = developmentM;
+  renderModelInfo();
+}
+
+els.devInput.addEventListener('change', readDevelopment);
 
 function showPreview(r: RouteData, warning: string | null): void {
   els.previewName.textContent = r.name;
@@ -849,7 +877,7 @@ function disposeDemoSource(): void {
 
 function startRide(): void {
   if (!route) return;
-  engine = new RideEngine(route);
+  engine = new RideEngine(route, developmentM);
   disposeDemoSource();
   demoSource = new KeyboardCadenceSource(90);
 
@@ -1506,6 +1534,7 @@ els.btnBack.addEventListener('click', () => {
 });
 
 renderModelInfo();
+syncDevelopment();
 applyCameraLimitsToInputs();
 syncCamInputs();
 renderPresetRows();

@@ -70,7 +70,7 @@ function isLonLat(v: unknown): v is LonLat {
 }
 
 function isRouteSource(v: unknown): v is RouteSource {
-  return v === 'brouter' || v === 'seed' || v === 'scenario' || v === 'fallback';
+  return v === 'brouter' || v === 'osrm' || v === 'seed' || v === 'scenario' || v === 'fallback';
 }
 
 export function parseHistory(raw: string | null): HistoryEntry[] {

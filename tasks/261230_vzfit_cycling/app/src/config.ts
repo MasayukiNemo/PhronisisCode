@@ -26,6 +26,14 @@ export const CSC = {
 export const ROUTING = {
   brouterUrl: 'https://brouter.de/brouter',
   profile: 'trekking',
+  osrmBikeUrl: 'https://routing.openstreetmap.de/routed-bike/route/v1/bike',
+} as const;
+
+/** Default drivetrain feel: meters traveled per pedal revolution on flat ground. */
+export const DEVELOPMENT = {
+  defaultM: 5.6,
+  minM: 1.5,
+  maxM: 15,
 } as const;
 
 /** Default start: 名古屋市瑞穂区田辺通四丁目17番地付近。

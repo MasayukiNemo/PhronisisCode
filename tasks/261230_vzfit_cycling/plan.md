@@ -4,7 +4,7 @@
 
 - フロント: Vite + TypeScript + 素の DOM + 極小ストア（購読 + getState/setState）。テストは vitest
 - 地図: MapLibre GL JS + OpenFreeMap（キー不要ベクタタイル）。帰属表示必須。スタイル URL は設定値化
-- ルーティング: RoutingAdapter で抽象化
+- ルーティング: BRouter 主（失敗時 FOSSGIS OSRM bike フォールバック）＋大圏直線フォールバック。`src/routing.ts` で抽象化
   - 主: BRouter `https://brouter.de/brouter`（profile=trekking、標高付き GeoJSON、獲得標高・所要時間つき）
   - 副: FOSSGIS OSRM `routing.openstreetmap.de/routed-bike` または Valhalla（costing:bicycle）
   - 非常: 大圏直線補間（500m ごと）。UI に「簡易コース（坂なし）」明示
@@ -50,9 +50,9 @@ T0 → T1 ───────────┐
 
 ## 実装状況メモ（2026-12-31 レビュー後）
 
-- 実装済み: BRouter 主ルート・20秒タイムアウト・中断・始点Uターン自動調整・行って戻るループ除去（ルート全域の自己戻りループ。BRouter実ルート・シナリオ読み込み・履歴復元・シナリオ生成ツールに適用）・直線フォールバック、シナリオ36本（各距離6本、行って戻るループを除去した経由地ルートを焼き込み、`tools/generate-scenarios.mjs` で再生成可能）、履歴（最大10件、localStorage、容量超過時は古い順に削除）、CAD70 待機/自動再接続/バックオフ、視点3プリセット、ミニ地図、ゲームパッド/↑デモ入力、Screen Wake Lock、maplibre worker の本番ビルド対応、Service Worker＋名古屋地図キャッシュ（Cache Storage）、地図表示のシンプル／情景切替（既定シンプル、実行時 paint/sky/light オーバーレイ、localStorage `vzfit.mapMode.v1`）、走行ナビ（方位＋回転コンパス、現在地の道路名/町名、曲がり角ガイド＋曲がった先の道路名）、走行画面の軽量化（基本27層以外を走行中非表示・背景ぼかし廃止・タイルフィーチャキャッシュ・CSSコンパス・画質 高/標準/軽量 既定=軽量 `vzfit.mapQuality.v1`）、フレームレート安定化（30/60fps 既定=30 `vzfit.rideFps.v1`、rAF間引き＋MapLibre同期redraw＋fadeDuration0、ミニ地図は簡略レイヤー・DPR1・0.5秒更新、地名検索のbbox高速化）
+- 実装済み: BRouter 主ルート・20秒タイムアウト・中断・始点Uターン自動調整・行って戻るループ除去（ルート全域の自己戻りループ。BRouter実ルート・シナリオ読み込み・履歴復元・シナリオ生成ツールに適用）・直線フォールバック、シナリオ36本（各距離6本、行って戻るループを除去した経由地ルートを焼き込み、`tools/generate-scenarios.mjs` で再生成可能）、履歴（最大10件、localStorage、容量超過時は古い順に削除）、CAD70 待機/自動再接続/バックオフ、視点3プリセット、ミニ地図、ゲームパッド/↑デモ入力、Screen Wake Lock、maplibre worker の本番ビルド対応、Service Worker＋名古屋地図キャッシュ（Cache Storage）、地図表示のシンプル／情景切替（既定シンプル、実行時 paint/sky/light オーバーレイ、localStorage `vzfit.mapMode.v1`）、走行ナビ（方位＋回転コンパス、現在地の道路名/町名、曲がり角ガイド＋曲がった先の道路名）、走行画面の軽量化（基本27層以外を走行中非表示・背景ぼかし廃止・タイルフィーチャキャッシュ・CSSコンパス・画質 高/標準/軽量 既定=軽量 `vzfit.mapQuality.v1`）、フレームレート安定化（30/60fps 既定=30 `vzfit.rideFps.v1`、rAF間引き＋MapLibre同期redraw＋fadeDuration0、ミニ地図は簡略レイヤー・DPR1・0.5秒更新、地名検索のbbox高速化）、BRouter 403/タイムアウト時のFOSSGIS OSRM bikeフォールバック（両方失敗時のみ直線）、「1漕ぎの進み（m/回転）」設定（既定5.6、1.5〜15.0、`vzfit.development.v1`、平坦速度=ケイデンス/60×設定値＋勾配比補正）
 - 未実装（将来または任意）: OSRM/Valhalla 副バックエンド、IndexedDB ルートキャッシュ、速度モデルAの保持、フリーランモード/ギア/ブレーキ、3DタウンView、GitHub Pages 実配信確認
-- テスト: 自動125件。ble.ts・KeyboardCadenceSource・scenarios・mapcache・scenery（表示モード保存・上書き定義・SceneryControllerの適用/復元）・guidance（曲がり角抽出・方位・距離表記・activeCue・turnOntoRoad）・location（道路名/町名・フィーチャ抽出・bbox）・quality（画質設定・pixelRatio上限・フレームレート設定・レイヤーカリング判定）・route（行って戻るループ除去）も単体テスト化済み。main.ts DOM配線・minimap はブラウザ模擬検証のみ
+- テスト: 自動133件。ble.ts・KeyboardCadenceSource・scenarios・mapcache・scenery（表示モード保存・上書き定義・SceneryControllerの適用/復元）・guidance（曲がり角抽出・方位・距離表記・activeCue・turnOntoRoad）・location（道路名/町名・フィーチャ抽出・bbox）・quality（画質設定・pixelRatio上限・フレームレート設定・レイヤーカリング判定）・development（1漕ぎの進み設定・正規化・保存）・model/engine（発展設定の速度モデル）・routing（OSRMフォールバック）・route（行って戻るループ除去）も単体テスト化済み。main.ts DOM配線・minimap はブラウザ模擬検証のみ
 
 ## リスク
 

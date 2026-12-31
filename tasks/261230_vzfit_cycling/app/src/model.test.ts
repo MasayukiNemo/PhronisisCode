@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MODEL } from './config';
-import { advanceSpeed, equilibriumSpeed, powerFromCadence } from './model';
+import { advanceSpeed, equilibriumSpeed, equilibriumSpeedWithDevelopment, powerFromCadence } from './model';
 
 describe('speed model', () => {
   it('power scales with cadence and is capped', () => {
@@ -44,5 +44,30 @@ describe('speed model', () => {
     let v = 8;
     for (let i = 0; i < 1000; i++) v = advanceSpeed(v, 0, MODEL.stepSec);
     expect(v).toBeLessThan(0.005);
+  });
+
+  it('development model moves exactly cadence/60 * development on flat ground', () => {
+    const kmh60 = equilibriumSpeedWithDevelopment(60, 0, 5.6) * 3.6;
+    const kmh90 = equilibriumSpeedWithDevelopment(90, 0, 5.6) * 3.6;
+    expect(kmh60).toBeCloseTo(20.16, 4);
+    expect(kmh60).toBeGreaterThanOrEqual(20);
+    expect(kmh60).toBeLessThanOrEqual(28);
+    expect(kmh90).toBeCloseTo(30.24, 4);
+    expect(equilibriumSpeedWithDevelopment(90, 0, 8)).toBeCloseTo(
+      equilibriumSpeedWithDevelopment(90, 0, 4) * 2,
+      6,
+    );
+    expect(equilibriumSpeedWithDevelopment(0, 0, 5.6)).toBe(0);
+    expect(equilibriumSpeedWithDevelopment(90, 0, 0)).toBe(0);
+  });
+
+  it('development model keeps slopes slower uphill and faster downhill', () => {
+    const flat = equilibriumSpeedWithDevelopment(90, 0, 5.6);
+    const up = equilibriumSpeedWithDevelopment(90, 0.05, 5.6);
+    const down = equilibriumSpeedWithDevelopment(90, -0.03, 5.6);
+    expect(up).toBeGreaterThan(0);
+    expect(up).toBeLessThan(flat * 0.8);
+    expect(down).toBeGreaterThan(flat);
+    expect(equilibriumSpeedWithDevelopment(240, 0, 15)).toBeLessThanOrEqual(MODEL.maxEqSpeedMps);
   });
 });
