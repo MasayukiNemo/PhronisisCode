@@ -4,6 +4,7 @@ import {
   buildRoute,
   hasStartUturn,
   haversine,
+  trimEndpointLoops,
   type LonLat,
   type RouteData,
   type TrackPoint,
@@ -179,6 +180,26 @@ async function tryAdjustStart(
   return null;
 }
 
+function formatLoopDistance(m: number): string {
+  return m >= 1000 ? `${(m / 1000).toFixed(1)}km` : `${Math.round(m)}m`;
+}
+
+/** Trim touch-and-return loops at start/goal and describe what was removed. */
+function applyEndpointTrim(route: RouteData): { route: RouteData; warning?: string } {
+  const trimmed = trimEndpointLoops(route);
+  const parts: string[] = [];
+  if (trimmed.startLoopM > 0) {
+    parts.push(`始点に戻るループ（約${formatLoopDistance(trimmed.startLoopM)}）`);
+  }
+  if (trimmed.endLoopM > 0) {
+    parts.push(`終点に一度入って戻る区間（約${formatLoopDistance(trimmed.endLoopM)}）`);
+  }
+  return {
+    route: trimmed.route,
+    warning: parts.length > 0 ? `${parts.join('・')}を除いて表示しています` : undefined,
+  };
+}
+
 export async function routeBetween(
   start: LonLat,
   end: LonLat,
@@ -198,12 +219,30 @@ export async function routeBetween(
       warning: `${reason}。直線の簡易コースを表示しています（坂なし）`,
     };
   }
+  // BRouter can loop back to the clicked start/goal (one-way detours). Strip such loops first.
+  const trimmedFirst = applyEndpointTrim(first);
+  first = trimmedFirst.route;
+  const trimWarning = trimmedFirst.warning;
+
   if (hasStartUturn(first.points)) {
     const fixed = await tryAdjustStart(start, end, first, signal);
-    if (fixed) return fixed;
-    return { route: first, warning: '始点がUターン気味です（自動調整できませんでした）' };
+    if (fixed && fixed.route) {
+      const trimmedFixed = applyEndpointTrim(fixed.route);
+      const warnings = [trimWarning, trimmedFixed.warning, fixed.warning].filter(
+        (w): w is string => Boolean(w),
+      );
+      return {
+        ...fixed,
+        route: trimmedFixed.route,
+        warning: warnings.length > 0 ? warnings.join(' / ') : undefined,
+      };
+    }
+    const warning = [trimWarning, '始点がUターン気味です（自動調整できませんでした）']
+      .filter(Boolean)
+      .join(' / ');
+    return { route: first, warning };
   }
-  return { route: first };
+  return trimWarning ? { route: first, warning: trimWarning } : { route: first };
 }
 
 interface SeedFeature {

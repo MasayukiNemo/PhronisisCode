@@ -87,6 +87,27 @@ describe('routeBetween start U-turn auto adjustment', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('removes a start-return loop from the BRouter route and warns', async () => {
+    const LOOP = [
+      [136.9469, 35.1245, 10],
+      [136.9469, 35.126, 10],
+      [136.9487, 35.126, 10],
+      [136.9487, 35.1245, 10],
+      [136.9469, 35.1245, 10],
+      [136.9439, 35.1245, 10],
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => brouterResponse(LOOP)),
+    );
+
+    const result = await routeBetween(START, END);
+    expect(result.route).not.toBeNull();
+    expect(result.warning).toContain('始点に戻るループ');
+    expect(result.route!.total).toBeLessThan(400);
+    expect(result.route!.points[0].lon).toBeCloseTo(136.9469, 4);
+  });
+
   it('falls back to a straight line when BRouter fails', async () => {
     vi.stubGlobal(
       'fetch',
