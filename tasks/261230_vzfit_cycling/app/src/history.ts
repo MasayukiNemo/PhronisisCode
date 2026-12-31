@@ -1,4 +1,4 @@
-import { buildRoute, type LonLat, type RouteData, type RouteSource, type TrackPoint } from './route';
+import { buildRoute, removeTouchAndReturnLoops, type LonLat, type RouteData, type RouteSource, type TrackPoint } from './route';
 import { haversine } from './route';
 
 export interface HistoryEntry {
@@ -124,7 +124,8 @@ export function parseHistory(raw: string | null): HistoryEntry[] {
 export function entryToRoute(entry: HistoryEntry): RouteData {
   const route = buildRoute(entry.points, entry.source, entry.name);
   route.ascent = entry.ascent;
-  return route;
+  const trimmed = removeTouchAndReturnLoops(route);
+  return trimmed.loops > 0 ? trimmed.route : route;
 }
 
 export function historyDistanceM(entry: HistoryEntry): number {

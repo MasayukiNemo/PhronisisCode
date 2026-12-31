@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hasStartUturn } from './route';
-import { routeBetween } from './routing';
+import { loadStaticRoute, routeBetween } from './routing';
 
 const UTURN = [
   [136.946948, 35.124515, 23.75],
@@ -172,5 +172,30 @@ describe('routeBetween start U-turn auto adjustment', () => {
     const pending = routeBetween(START, END, controller.signal);
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('loadStaticRoute loop safety net', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('strips touch-and-return loops from baked scenario routes', async () => {
+    const LOOP = [
+      [136.9469, 35.1245, 10],
+      [136.9469, 35.126, 10],
+      [136.9487, 35.126, 10],
+      [136.9487, 35.1245, 10],
+      [136.9469, 35.1245, 10],
+      [136.9439, 35.1245, 10],
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => brouterResponse(LOOP)),
+    );
+    const route = await loadStaticRoute('/scenarios/test.json', 'scenario');
+    expect(route.source).toBe('scenario');
+    expect(route.total).toBeLessThan(400);
+    expect(route.points[0].lon).toBeCloseTo(136.9469, 4);
   });
 });

@@ -273,5 +273,7 @@ export async function loadStaticRoute(
   const route = buildRoute(points, source, feature.properties?.name ?? 'シナリオコース');
   const ascend = Number(feature.properties?.ascent);
   if (Number.isFinite(ascend)) route.ascent = ascend;
-  return route;
+  // Safety net for older baked/hand-edited routes: never show touch-and-return loops.
+  const trimmed = removeTouchAndReturnLoops(route);
+  return trimmed.loops > 0 ? trimmed.route : route;
 }

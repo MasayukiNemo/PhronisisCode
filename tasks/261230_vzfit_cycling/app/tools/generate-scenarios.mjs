@@ -59,8 +59,10 @@ const SUFFIX = {
   history: '歴史さんぽ',
 };
 
-const DISTANCES = [5, 10, 20, 30, 40, 50];
-const R = 6371000;
+const DISTANCES = process.argv[2] ? process.argv[2].split(',').map(Number) : [5, 10, 20, 30, 40, 50];
+const OUT_ROOT = process.env.SCEN_OUT || 'public/scenarios';
+const TS_OUT = process.env.SCEN_TS || 'src/scenarios.ts';
+const R = 6371008.8;
 const rad = Math.PI / 180;
 const haversine = (a, b) => {
   const dLat = (b[1] - a[1]) * rad;
@@ -69,6 +71,56 @@ const haversine = (a, b) => {
     Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(dLon / 2) ** 2;
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(x)));
 };
+
+// Same heuristic as app/src/route.ts removeTouchAndReturnLoops: remove BRouter routes that
+// touch a point and come back (out-and-back spurs, block loops, via-point backtracking).
+const LOOP_RADIUS_M = 15;
+const MIN_LOOP_M = 30;
+function trimLoops(coords) {
+  let pts = coords.map((c) => [c[0], c[1], Number.isFinite(Number(c[2])) ? Number(c[2]) : 0]);
+  let loops = 0;
+  for (let pass = 0; pass < 24; pass++) {
+    const n = pts.length;
+    if (n < 4) break;
+    const cum = [0];
+    for (let i = 1; i < n; i++) cum.push(cum[i - 1] + haversine(pts[i - 1], pts[i]));
+    let bi = -1;
+    let bj = -1;
+    let bl = 0;
+    for (let i = 0; i < n - 2; i++) {
+      for (let j = i + 2; j < n; j++) {
+        const len = cum[j] - cum[i];
+        if (len < MIN_LOOP_M || len <= bl) continue;
+        if (Math.abs(pts[j][1] - pts[i][1]) > 0.0002) continue;
+        if (Math.abs(pts[j][0] - pts[i][0]) > 0.0003) continue;
+        if (haversine(pts[i], pts[j]) <= LOOP_RADIUS_M) {
+          bi = i;
+          bj = j;
+          bl = len;
+        }
+      }
+    }
+    if (bi < 0) break;
+    const next = bj === n - 1 ? pts.slice(0, bi + 1) : pts.slice(0, bi + 1).concat(pts.slice(bj));
+    if (next.length < 2) break;
+    pts = next;
+    loops++;
+  }
+  let lengthM = 0;
+  let ascent = 0;
+  for (let i = 1; i < pts.length; i++) {
+    lengthM += haversine(pts[i - 1], pts[i]);
+    ascent += Math.max(0, pts[i][2] - pts[i - 1][2]);
+  }
+  return { coords: pts, loops, lengthM, ascent };
+}
+
+/** True when the point (lon,lat) lies within maxM of any vertex of the route (routes are dense). */
+function nearRoute(coords, lon, lat, maxM = 120) {
+  const p = [lon, lat];
+  for (const c of coords) if (haversine(p, c) <= maxM) return true;
+  return false;
+}
 
 const startPt = [START.lon, START.lat];
 const cache = new Map();
@@ -86,16 +138,59 @@ async function withSlot(fn) {
   }
 }
 
+async function osrmRoute(points) {
+  const ll = points.map(([lon, lat]) => `${lon.toFixed(6)},${lat.toFixed(6)}`).join(';');
+  const url =
+    `https://routing.openstreetmap.de/routed-bike/route/v1/bike/${ll}` +
+    '?overview=full&geometries=geojson&alternatives=false&steps=false';
+  if (cache.has(url)) return cache.get(url);
+  const result = await withSlot(async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch(url, {
+          headers: { 'User-Agent': 'PhronisisCycleSkeleton/0.1 (scenario generator)' },
+          signal: AbortSignal.timeout(20000),
+        });
+        if (!res.ok) {
+          await new Promise((r) => setTimeout(r, 800));
+          continue;
+        }
+        const json = await res.json();
+        const route = json.routes?.[0];
+        if (!route?.geometry?.coordinates?.length) continue;
+        return {
+          geometry: {
+            type: 'LineString',
+            coordinates: route.geometry.coordinates.map((c) => [c[0], c[1], 0]),
+          },
+          length: Number(route.distance),
+          ascent: 0,
+          engine: 'osrm',
+        };
+      } catch {
+        await new Promise((r) => setTimeout(r, 800));
+      }
+    }
+    return null;
+  });
+  cache.set(url, result);
+  return result;
+}
+
 async function brouter(points) {
   const ll = points.map(([lon, lat]) => `${lon.toFixed(6)},${lat.toFixed(6)}`).join('|');
   const url = `https://brouter.de/brouter?lonlats=${ll}&profile=trekking&alternativeidx=0&format=geojson`;
   if (cache.has(url)) return cache.get(url);
   const result = await withSlot(async () => {
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const res = await fetch(url, { headers: { 'User-Agent': 'PhronisisCycleSkeleton/0.1 (scenario generator)' } });
+        const res = await fetch(url, {
+          headers: { 'User-Agent': 'PhronisisCycleSkeleton/0.1 (scenario generator)' },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.status === 403 || res.status === 429) return null;
         if (!res.ok) {
-          await new Promise((r) => setTimeout(r, 1200));
+          await new Promise((r) => setTimeout(r, 800));
           continue;
         }
         const json = await res.json();
@@ -105,57 +200,63 @@ async function brouter(points) {
           geometry: f.geometry,
           length: Number(f.properties['track-length']),
           ascent: Number(f.properties['filtered ascend']) || 0,
+          engine: 'brouter',
         };
       } catch {
-        await new Promise((r) => setTimeout(r, 1200));
+        await new Promise((r) => setTimeout(r, 800));
       }
     }
     return null;
   });
   cache.set(url, result);
-  return result;
+  if (result) return result;
+  // BRouter public server can be rate-limited (403) or slow: use FOSSGIS OSRM bike as fallback.
+  return osrmRoute(points);
 }
 
 function candidatesFor(target) {
+  const tM = target * 1000;
   const out = [];
-  // 1 waypoint (goal only)
   for (const a of POOL) {
     const d = haversine(startPt, [a[1], a[2]]);
-    out.push({ pts: [a], straight: d });
+    if (d >= tM * 0.68 && d <= tM * 1.02) out.push({ pts: [a], straight: d, direct: d });
   }
-  // 2 waypoints (via, goal)
   for (const a of POOL) {
     for (const b of POOL) {
       if (a[0] === b[0]) continue;
       const d = haversine(startPt, [a[1], a[2]]) + haversine([a[1], a[2]], [b[1], b[2]]);
-      out.push({ pts: [a, b], straight: d });
+      const direct = haversine(startPt, [b[1], b[2]]);
+      if (d >= tM * 0.68 && d <= tM * 1.02 && direct >= tM * 0.42) {
+        out.push({ pts: [a, b], straight: d, direct });
+      }
     }
   }
-  // 3 waypoints (via, via, goal)
   for (const a of POOL) {
     for (const b of POOL) {
       if (a[0] === b[0]) continue;
       const ab = haversine([a[1], a[2]], [b[1], b[2]]);
       for (const c of POOL) {
         if (c[0] === a[0] || c[0] === b[0]) continue;
-        const d =
-          haversine(startPt, [a[1], a[2]]) + ab + haversine([b[1], b[2]], [c[1], c[2]]);
-        out.push({ pts: [a, b, c], straight: d });
+        const d = haversine(startPt, [a[1], a[2]]) + ab + haversine([b[1], b[2]], [c[1], c[2]]);
+        const direct = haversine(startPt, [c[1], c[2]]);
+        if (d >= tM * 0.68 && d <= tM * 1.02 && direct >= tM * 0.42) {
+          out.push({ pts: [a, b, c], straight: d, direct });
+        }
       }
     }
   }
-  const tM = target * 1000;
   return out
-    .filter((c) => c.straight >= tM * 0.68 && c.straight <= tM * 1.02)
-    .map((c) => ({ ...c, est: c.straight * 1.25 }))
+    .map((c) => ({
+      ...c,
+      // Routes whose waypoints double back toward the start usually trim down to a much
+      // shorter loop-free path, so prefer candidates whose total is close to the direct goal.
+      est: c.straight * 1.25 + Math.max(0, c.straight - c.direct * 1.6) * 1.5,
+    }))
     .sort((x, y) => Math.abs(x.est - tM) - Math.abs(y.est - tM));
 }
 
 const usedTitles = new Set();
-function makeMeta(target, pts, actual) {
-  const viaNames = pts.slice(0, -1).map((p) => p[0]);
-  const goal = pts[pts.length - 1];
-  const names = [...viaNames, goal[0]];
+function makeMeta(viaNames, goal, actual) {
   let base;
   if (viaNames.length === 0) {
     base = `${goal[0]} ${SUFFIX[goal[3]] ?? 'ライド'}`;
@@ -176,21 +277,44 @@ function makeMeta(target, pts, actual) {
 
 const scenarios = [];
 const report = [];
-// Clear previous generated scenario files once (not per distance).
-const outDirInit = 'public/scenarios';
-fs.mkdirSync(outDirInit, { recursive: true });
-for (const f of fs.readdirSync(outDirInit)) {
-  if (/^\d+(_\d+)?\.json$/.test(f)) fs.rmSync(path.join(outDirInit, f));
+// Clear previous generated scenario files once (full runs only).
+fs.mkdirSync(OUT_ROOT, { recursive: true });
+if (!process.env.SCEN_OUT) {
+  for (const f of fs.readdirSync(OUT_ROOT)) {
+    if (/^\d+(_\d+)?\.json$/.test(f)) fs.rmSync(path.join(OUT_ROOT, f));
+  }
 }
 for (const target of DISTANCES) {
   const cands = candidatesFor(target);
   const accepted = [];
   const rejected = [];
   const signatures = new Set();
+  const routeSigs = new Set();
   const goalCounts = new Map();
   let idx = 0;
-  const maxQueries = 60;
+  const maxQueries = 90;
   let queries = 0;
+  const buildItem = (c, r) => {
+    const trimmed = trimLoops(r.geometry.coordinates);
+    const actual = trimmed.lengthM / 1000;
+    const sig = c.pts.map((p) => p[0]).sort().join('|');
+    const goal = c.pts[c.pts.length - 1];
+    // A via point only counts if the trimmed (loop-free) route still visits it.
+    const viaVisited = c.pts
+      .slice(0, -1)
+      .filter((p) => nearRoute(trimmed.coords, p[1], p[2]))
+      .map((p) => p[0]);
+    const n = trimmed.coords.length;
+    const sampleAt = (i) => trimmed.coords[Math.min(n - 1, Math.max(0, i))];
+    const routeSig = [
+      n,
+      Math.round(trimmed.lengthM / 100),
+      ...[0, Math.floor(n / 3), Math.floor((2 * n) / 3), n - 1]
+        .map((i) => sampleAt(i))
+        .map((p) => `${p[0].toFixed(3)},${p[1].toFixed(3)}`),
+    ].join('|');
+    return { c, r, trimmed, actual, sig, goal: goal[0], viaVisited, routeSig };
+  };
   while (accepted.length < 6 && idx < cands.length && queries < maxQueries) {
     // skip candidates whose signature is already used
     while (idx < cands.length) {
@@ -217,17 +341,21 @@ for (const target of DISTANCES) {
       const c = batch[i];
       const r = results[i];
       if (!r) continue;
-      const actual = r.length / 1000;
-      const diff = Math.abs(actual - target);
+      const item = buildItem(c, r);
+      const diff = Math.abs(item.actual - target);
       const tol = Math.max(0.6, target * 0.1);
-      const sig = c.pts.map((p) => p[0]).sort().join('|');
-      const goal = c.pts[c.pts.length - 1][0];
-      if (diff <= tol && accepted.length < 6 && !signatures.has(sig)) {
-        signatures.add(sig);
-        goalCounts.set(goal, (goalCounts.get(goal) ?? 0) + 1);
-        accepted.push({ cand: c, result: r, actual });
+      if (
+        diff <= tol &&
+        accepted.length < 6 &&
+        !signatures.has(item.sig) &&
+        !routeSigs.has(item.routeSig)
+      ) {
+        signatures.add(item.sig);
+        routeSigs.add(item.routeSig);
+        goalCounts.set(item.goal, (goalCounts.get(item.goal) ?? 0) + 1);
+        accepted.push(item);
       } else {
-        rejected.push({ cand: c, result: r, actual });
+        rejected.push(item);
       }
     }
     if (accepted.length >= 6) break;
@@ -238,18 +366,19 @@ for (const target of DISTANCES) {
     for (const item of rejected) {
       if (accepted.length >= 6) break;
       if (Math.abs(item.actual - target) > Math.max(0.9, target * 0.15)) continue;
-      const sig = item.cand.pts.map((p) => p[0]).sort().join('|');
-      if (signatures.has(sig)) continue;
-      signatures.add(sig);
+      if (signatures.has(item.sig) || routeSigs.has(item.routeSig)) continue;
+      signatures.add(item.sig);
+      routeSigs.add(item.routeSig);
       accepted.push(item);
     }
   }
   accepted.sort((a, b) => Math.abs(a.actual - target) - Math.abs(b.actual - target));
-  const outDir = 'public/scenarios';
+  const outDir = OUT_ROOT;
   fs.mkdirSync(outDir, { recursive: true });
   accepted.forEach((item, i) => {
-    const { cand, result, actual } = item;
-    const meta = makeMeta(target, cand.pts, actual);
+    const { c, trimmed, actual, viaVisited } = item;
+    const goal = c.pts[c.pts.length - 1];
+    const meta = makeMeta(viaVisited, goal, actual);
     const id = `${String(target).padStart(2, '0')}_${i + 1}`;
     const file = `scenarios/${id}.json`;
     const feature = {
@@ -262,11 +391,14 @@ for (const target of DISTANCES) {
         startName: START.name,
         viaNames: meta.viaNames,
         endName: meta.endName,
-        ascent: Math.round(result.ascent),
-        trackLength: Math.round(result.length),
-        source: 'BRouter (trekking, via points)',
+        ascent: Math.round(trimmed.ascent),
+        trackLength: Math.round(trimmed.lengthM),
+        source:
+          item.r.engine === 'osrm'
+            ? 'OSRM (bike, via points)'
+            : 'BRouter (trekking, via points)',
       },
-      geometry: result.geometry,
+      geometry: { type: 'LineString', coordinates: trimmed.coords },
     };
     fs.writeFileSync(path.join(outDir, `${id}.json`), JSON.stringify(feature));
     scenarios.push({
@@ -280,11 +412,14 @@ for (const target of DISTANCES) {
       file,
       lengthKm: Number(actual.toFixed(2)),
     });
-    report.push(`${target}km #${i + 1}: ${actual.toFixed(2)}km ${meta.title} [${meta.viaNames.join('→')}→${meta.endName}]`);
+    report.push(
+      `${target}km #${i + 1}: ${actual.toFixed(2)}km ${meta.title} [${meta.viaNames.join('→')}→${meta.endName}]` +
+        (trimmed.loops > 0 ? ` (loops removed: ${trimmed.loops})` : ''),
+    );
   });
 }
 
 const ts = `// AUTO-GENERATED by tools/generate-scenarios.mjs (BRouter via-point routes).\nexport interface ScenarioDef {\n  id: string;\n  km: number;\n  title: string;\n  startName: string;\n  viaNames: string[];\n  endName: string;\n  description: string;\n  /** Path relative to the site root (baked BRouter route with via points). */\n  file: string;\n  /** Actual measured route length in km. */\n  lengthKm: number;\n}\n\nexport const SCENARIOS: ScenarioDef[] = ${JSON.stringify(scenarios, null, 2)};\n\nexport function scenarioViaText(s: ScenarioDef): string {\n  return [s.startName, ...s.viaNames, s.endName].join(' → ');\n}\n\nexport function scenariosForKm(km: number): ScenarioDef[] {\n  return SCENARIOS.filter((s) => s.km === km);\n}\n`;
-fs.writeFileSync('src/scenarios.ts', ts);
+fs.writeFileSync(TS_OUT, ts);
 console.log(report.join('\n'));
 console.log(`total ${scenarios.length} scenarios`);

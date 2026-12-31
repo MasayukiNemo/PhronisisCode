@@ -27,7 +27,7 @@ describe('SCENARIOS', () => {
     }
     expect(SCENARIOS.some((s) => s.viaNames.length >= 2)).toBe(true);
     expect(SCENARIOS.some((s) => s.viaNames.length === 1)).toBe(true);
-    expect(SCENARIOS.every((s) => s.viaNames.length >= 1)).toBe(true);
+    expect(SCENARIOS.some((s) => s.viaNames.length === 0)).toBe(true);
   });
 
   it('renders start, via points and goal as an arrow text', () => {

@@ -89,7 +89,7 @@ Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Blu
 
 - 地図: MapLibre GL JS + OpenFreeMap（`https://tiles.openfreemap.org/styles/liberty`、3D 建物レイヤを含む）。© OpenFreeMap, © OpenMapTiles, Data from OpenStreetMap contributors
 - ルート生成: BRouter 公開サーバー `https://brouter.de/brouter`（profile=trekking）。コミュニティ運営・無保証のため、失敗時は直線の簡易コースにフォールバック
-- `public/scenarios/<km>_<n>.json`: BRouter で経由地つき生成した固定シナリオ36本（各距離6本、実測は目標の±15%以内）。`node tools/generate-scenarios.mjs` で再生成できる
+- `public/scenarios/<km>_<n>.json`: BRouter（混雑・403時は FOSSGIS OSRM bike にフォールバック）で経由地つき生成した固定シナリオ36本（各距離6本、実測は目標の±15%以内）。生成時に「行って戻る」ループ（同じ地点へ戻るスパー・ブロック迂回・経由地への往復）を除去し、残ったルートに実在する経由地だけを viaNames に残す（経由地0個のコースもある）。`node tools/generate-scenarios.mjs` で再生成、`node tools/rebuild-scenarios-index.mjs` で既存JSONから `src/scenarios.ts` を再構築できる。40/50km の一部は OSRM フォールバックのため標高0・獲得標高0m
 - 地図キャッシュ: Service Worker（`public/sw.js`）が `tiles.openfreemap.org` の地図アセットをキャッシュ優先で扱う。設定パネルの「名古屋の地図をキャッシュ」で名古屋中心部（136.84〜137.05E / 35.07〜35.23N）の z9〜14 タイルを Cache Storage `vzfit-map-v1` に先読みする（実測159タイル・約35MB、OpenFreeMap のオフライン条件 3,000タイル/50MB/4並列以内。状態は localStorage `vzfit.mapcache.v1`）。ブラウザからは User-Agent を変更できないため標準のブラウザUAで取得する
 - `public/maplibre-gl-worker.mjs`: maplibre-gl 6.23.1 同梱のワーカーをコピーしたもの。`setWorkerUrl` で読み込み、`base: './'` の本番ビルド・GitHub Pages サブパスでも動くようにしている
 - 地図から駐車場の「P」アイコンと道路番号シールド（「30」等）を非表示（POI シンボルレイヤーの filter に parking 系クラス除外、shield レイヤーは visibility none）
@@ -105,7 +105,7 @@ Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Blu
 - CAD70 の Web Bluetooth 実機確認は未実施（接続 UI・再接続ロジックは模擬デバイス＋自動テストで検証済み）
 - 非表示タブ（最小化）では rAF が止まり走行が進まない（Screen Wake Lock は実装済みだが、これは画面表示中の消灯防止のみでバックグラウンドのタイマー制限は解除しない）
 - GitHub Pages への実配信は未確認（`npm run build` と `npm run preview` で base './'・シナリオ・worker の動作は確認済み）
-- 自動テストは純粋ロジック・BLE状態機械・シナリオ定義・キャッシュ計算・地図表示モード／情景定義（SceneryControllerの適用・復元含む）・曲がり角ガイド・最寄り道路名/町名・画質設定/フレームレート/レイヤーカリング判定・行って戻るループ除去の124件。main.ts の DOM 配線とミニ地図はブラウザでの模擬検証のみ
+- 自動テストは純粋ロジック・BLE状態機械・シナリオ定義・キャッシュ計算・地図表示モード／情景定義（SceneryControllerの適用・復元含む）・曲がり角ガイド・最寄り道路名/町名・画質設定/フレームレート/レイヤーカリング判定・行って戻るループ除去の125件。main.ts の DOM 配線とミニ地図はブラウザでの模擬検証のみ
 - 名古屋キャッシュは中心部の z9〜14 タイルのみ先読み。中心部外や未取得のグリフ・スプライトは、その場所を表示したときに Service Worker が随時キャッシュする
 - 走行結果の保存なし（リザルト表示のみ）
 - 住所検索・往復周回・変速・心拍・推定カロリーは非スコープ
