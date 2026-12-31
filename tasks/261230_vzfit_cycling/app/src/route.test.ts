@@ -8,7 +8,7 @@ import {
   headingAt,
   pointAt,
   sampleAt,
-  trimEndpointLoops,
+  removeTouchAndReturnLoops,
   type TrackPoint,
 } from './route';
 
@@ -112,7 +112,7 @@ describe('hasStartUturn', () => {
   });
 });
 
-describe('trimEndpointLoops', () => {
+describe('removeTouchAndReturnLoops', () => {
   const LAT0 = 35.12;
   const LON0 = 136.94;
   const M_PER_LAT = 111320;
@@ -126,58 +126,97 @@ describe('trimEndpointLoops', () => {
 
   it('leaves a normal route untouched', () => {
     const r = route([p(0, 0), p(100, 0), p(200, 0)]);
-    const res = trimEndpointLoops(r);
-    expect(res.startLoopM).toBe(0);
-    expect(res.endLoopM).toBe(0);
+    const res = removeTouchAndReturnLoops(r);
+    expect(res.loops).toBe(0);
+    expect(res.removedM).toBe(0);
     expect(res.route).toBe(r);
   });
 
-  it('removes a prefix that leaves the start and comes back to it', () => {
-    // 150m square loop back to the start, then 200m west to the goal.
+  it('removes a start loop that leaves and comes back to the start', () => {
     const r = route([p(0, 0), p(0, 150), p(150, 150), p(150, 0), p(0, 0), p(-200, 0)]);
-    const res = trimEndpointLoops(r);
-    expect(res.startLoopM).toBeGreaterThan(500);
-    expect(res.startLoopM).toBeLessThan(700);
-    expect(res.endLoopM).toBe(0);
+    const res = removeTouchAndReturnLoops(r);
+    expect(res.loops).toBe(1);
+    expect(res.removedM).toBeGreaterThan(500);
+    expect(res.removedM).toBeLessThan(700);
     expect(res.route.total).toBeGreaterThan(180);
     expect(res.route.total).toBeLessThan(230);
-    expect(res.route.points[0].lon).toBeCloseTo(LON0, 4);
     expect(res.route.points[res.route.points.length - 1].lon).toBeCloseTo(p(-200, 0).lon, 4);
   });
 
-  it('removes a tail after the route first touches the goal and then leaves and returns', () => {
-    // 200m to goal, then a 600m loop that comes back to the goal.
-    const r = route([
-      p(0, 0),
-      p(200, 0),
-      p(200, 150),
-      p(50, 150),
-      p(50, 0),
-      p(200, 0),
-    ]);
-    const res = trimEndpointLoops(r);
-    expect(res.startLoopM).toBe(0);
-    expect(res.endLoopM).toBeGreaterThan(550);
+  it('removes a tail after reaching the goal and coming back to it', () => {
+    const r = route([p(0, 0), p(200, 0), p(200, 150), p(50, 150), p(50, 0), p(200, 0)]);
+    const res = removeTouchAndReturnLoops(r);
+    expect(res.loops).toBe(1);
+    expect(res.removedM).toBeGreaterThan(550);
     expect(res.route.total).toBeGreaterThan(180);
     expect(res.route.total).toBeLessThan(230);
   });
 
-  it('does not trim an early pass that is 40m away from the goal', () => {
-    const r = route([p(0, 0), p(200, 40), p(400, 40), p(400, -100), p(200, 0)]);
-    const res = trimEndpointLoops(r);
-    expect(res.startLoopM).toBe(0);
-    expect(res.endLoopM).toBe(0);
+  it('removes a mid-route out-and-back spur', () => {
+    // 200m east, 100m north spur and back, then 200m more east.
+    const r = route([p(0, 0), p(200, 0), p(200, 100), p(200, 0), p(400, 0)]);
+    const res = removeTouchAndReturnLoops(r);
+    expect(res.loops).toBe(1);
+    expect(res.removedM).toBeGreaterThan(170);
+    expect(res.removedM).toBeLessThan(230);
+    expect(res.route.total).toBeGreaterThan(380);
+    expect(res.route.total).toBeLessThan(430);
   });
 
-  it('does not trim a tiny loop back near the goal under 60m', () => {
-    const r = route([p(0, 0), p(200, 0), p(200, 20), p(200, 0)]);
-    const res = trimEndpointLoops(r);
-    expect(res.endLoopM).toBe(0);
+  it('removes a mid-route block loop returning to the same junction', () => {
+    const r = route([
+      p(0, 0),
+      p(200, 0),
+      p(200, 100),
+      p(300, 100),
+      p(300, 0),
+      p(200, 0),
+      p(400, 0),
+    ]);
+    const res = removeTouchAndReturnLoops(r);
+    expect(res.loops).toBe(1);
+    expect(res.removedM).toBeGreaterThan(370);
+    expect(res.removedM).toBeLessThan(430);
+    expect(res.route.total).toBeGreaterThan(380);
+    expect(res.route.total).toBeLessThan(430);
   });
 
-  it('does not trim a return to the start before 60m of progress', () => {
-    const r = route([p(0, 0), p(0, 20), p(0, 0), p(-200, 0)]);
-    const res = trimEndpointLoops(r);
-    expect(res.startLoopM).toBe(0);
+  it('removes multiple loops in one route', () => {
+    const r = route([
+      p(0, 0),
+      p(100, 0),
+      p(100, 80),
+      p(100, 0),
+      p(300, 0),
+      p(300, 80),
+      p(300, 0),
+      p(400, 0),
+    ]);
+    const res = removeTouchAndReturnLoops(r);
+    expect(res.loops).toBe(2);
+    expect(res.removedM).toBeGreaterThan(280);
+    expect(res.removedM).toBeLessThan(360);
+    expect(res.route.total).toBeGreaterThan(380);
+    expect(res.route.total).toBeLessThan(430);
+  });
+
+  it('does not trim a pass 16m away (outside the 15m radius)', () => {
+    const r = route([p(0, 0), p(200, 0), p(200, 16), p(300, 16), p(300, 100)]);
+    const res = removeTouchAndReturnLoops(r);
+    expect(res.loops).toBe(0);
+    expect(res.route).toBe(r);
+  });
+
+  it('does not trim a tiny loop under 30m', () => {
+    const r = route([p(0, 0), p(200, 0), p(200, 10), p(200, 0), p(400, 0)]);
+    const res = removeTouchAndReturnLoops(r);
+    expect(res.loops).toBe(0);
+  });
+
+  it('keeps a route that is only a single loop instead of collapsing it to one point', () => {
+    const r = route([p(0, 0), p(100, 0), p(100, 100), p(0, 100), p(0, 0)]);
+    const res = removeTouchAndReturnLoops(r);
+    expect(res.loops).toBe(0);
+    expect(res.route).toBe(r);
   });
 });

@@ -4,7 +4,7 @@ import {
   buildRoute,
   hasStartUturn,
   haversine,
-  trimEndpointLoops,
+  removeTouchAndReturnLoops,
   type LonLat,
   type RouteData,
   type TrackPoint,
@@ -184,19 +184,14 @@ function formatLoopDistance(m: number): string {
   return m >= 1000 ? `${(m / 1000).toFixed(1)}km` : `${Math.round(m)}m`;
 }
 
-/** Trim touch-and-return loops at start/goal and describe what was removed. */
+/** Remove touch-and-return loops anywhere on the route and describe what was removed. */
 function applyEndpointTrim(route: RouteData): { route: RouteData; warning?: string } {
-  const trimmed = trimEndpointLoops(route);
-  const parts: string[] = [];
-  if (trimmed.startLoopM > 0) {
-    parts.push(`始点に戻るループ（約${formatLoopDistance(trimmed.startLoopM)}）`);
-  }
-  if (trimmed.endLoopM > 0) {
-    parts.push(`終点に一度入って戻る区間（約${formatLoopDistance(trimmed.endLoopM)}）`);
-  }
+  const trimmed = removeTouchAndReturnLoops(route);
+  if (trimmed.loops === 0) return { route };
+  const where = trimmed.loops === 1 ? '1か所' : `${trimmed.loops}か所`;
   return {
     route: trimmed.route,
-    warning: parts.length > 0 ? `${parts.join('・')}を除いて表示しています` : undefined,
+    warning: `行って戻るループ（${where}・約${formatLoopDistance(trimmed.removedM)}）を除いて表示しています`,
   };
 }
 
@@ -219,7 +214,7 @@ export async function routeBetween(
       warning: `${reason}。直線の簡易コースを表示しています（坂なし）`,
     };
   }
-  // BRouter can loop back to the clicked start/goal (one-way detours). Strip such loops first.
+  // BRouter can leave the road and loop back (one-way/turn detours). Strip such loops first.
   const trimmedFirst = applyEndpointTrim(first);
   first = trimmedFirst.route;
   const trimWarning = trimmedFirst.warning;

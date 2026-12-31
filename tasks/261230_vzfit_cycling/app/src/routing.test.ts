@@ -103,7 +103,7 @@ describe('routeBetween start U-turn auto adjustment', () => {
 
     const result = await routeBetween(START, END);
     expect(result.route).not.toBeNull();
-    expect(result.warning).toContain('始点に戻るループ');
+    expect(result.warning).toContain('行って戻るループ');
     expect(result.route!.total).toBeLessThan(400);
     expect(result.route!.points[0].lon).toBeCloseTo(136.9469, 4);
   });

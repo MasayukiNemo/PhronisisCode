@@ -176,75 +176,76 @@ export function hasStartUturn(points: TrackPoint[], maxTravelM = 200): boolean {
   return analyzeStartUturn(points, maxTravelM).uturn;
 }
 
-const LOOP_REVISIT_M = 15;
-const START_LOOP_MIN_M = 60;
-const END_LOOP_MIN_M = 60;
-const END_TOUCH_MIN_PROGRESS_M = 30;
-const LOOP_REMAIN_MIN_M = 30;
+const LOOP_RADIUS_M = 15;
+const MIN_LOOP_M = 30;
+const MAX_LOOP_PASSES = 24;
 
 export interface LoopTrimResult {
   route: RouteData;
-  /** Distance removed from the start because the route returned to the start point. */
-  startLoopM: number;
-  /** Distance removed from the end because the route reached the goal, left, and came back. */
-  endLoopM: number;
+  /** Total path length removed by closed "go and come back" loops. */
+  removedM: number;
+  /** Number of loops removed. */
+  loops: number;
+}
+
+function cumulativeDistances(points: TrackPoint[]): number[] {
+  const cum = [0];
+  for (let i = 1; i < points.length; i++) {
+    cum.push(
+      cum[i - 1] + haversine(points[i - 1].lon, points[i - 1].lat, points[i].lon, points[i].lat),
+    );
+  }
+  return cum;
 }
 
 /**
- * Remove "touch and come back" loops at the endpoints:
- *  - a prefix that leaves the start and later comes back within LOOP_REVISIT_M of it,
- *  - a tail after an early pass within LOOP_REVISIT_M of the goal (the route leaves and returns).
- * Typical BRouter artifacts when a one-way street or blocked turn forces a loop back to the clicked point.
+ * Remove any "touch and come back" loop along a route: a subpath that leaves a point,
+ * makes a detour (>= MIN_LOOP_M) and returns within LOOP_RADIUS_M of that same point
+ * (junctions, out-and-back spurs, block loops, start/goal revisits). The loop with the
+ * longest detour is removed first, then the route is checked again until clean.
+ * This is a display/routing heuristic for BRouter's one-way/turn-restriction detours:
+ * the shortcut connects two points at most LOOP_RADIUS_M apart.
  */
-export function trimEndpointLoops(route: RouteData): LoopTrimResult {
+export function removeTouchAndReturnLoops(route: RouteData): LoopTrimResult {
   let points = route.points;
-  let cum = route.cum;
-  let total = route.total;
-  let startLoopM = 0;
-  let endLoopM = 0;
-
-  // Start-return loop: earliest later point that is back at the start.
-  const start = points[0];
-  for (let i = 1; i < points.length; i++) {
-    if (cum[i] < START_LOOP_MIN_M) continue;
-    if (total - cum[i] < LOOP_REMAIN_MIN_M) break;
-    if (haversine(start.lon, start.lat, points[i].lon, points[i].lat) <= LOOP_REVISIT_M) {
-      startLoopM = cum[i];
-      points = points.slice(i);
-      break;
-    }
-  }
-  if (startLoopM > 0) {
-    // Recompute progress on the trimmed points.
-    cum = [0];
-    for (let i = 1; i < points.length; i++) {
-      cum.push(
-        cum[i - 1] + haversine(points[i - 1].lon, points[i - 1].lat, points[i].lon, points[i].lat),
-      );
-    }
-    total = cum[cum.length - 1];
-  }
-
-  // Early destination touch: first pass near the goal that still has a long tail after it.
-  if (points.length >= 3 && total > END_TOUCH_MIN_PROGRESS_M + END_LOOP_MIN_M) {
-    const goal = points[points.length - 1];
-    for (let i = 1; i < points.length - 1; i++) {
-      if (cum[i] < END_TOUCH_MIN_PROGRESS_M) continue;
-      const remain = total - cum[i];
-      if (remain < END_LOOP_MIN_M) break;
-      if (haversine(goal.lon, goal.lat, points[i].lon, points[i].lat) <= LOOP_REVISIT_M) {
-        endLoopM = remain;
-        points = points.slice(0, i + 1);
-        break;
+  let removedM = 0;
+  let loops = 0;
+  for (let pass = 0; pass < MAX_LOOP_PASSES; pass++) {
+    const n = points.length;
+    if (n < 4) break;
+    const cum = cumulativeDistances(points);
+    let bestI = -1;
+    let bestJ = -1;
+    let bestLen = 0;
+    for (let i = 0; i < n - 2; i++) {
+      const pi = points[i];
+      for (let j = i + 2; j < n; j++) {
+        const loopLen = cum[j] - cum[i];
+        if (loopLen < MIN_LOOP_M || loopLen <= bestLen) continue;
+        // Fast lat/lon pre-check (~22 m) before the trig calculation.
+        if (Math.abs(points[j].lat - pi.lat) > 0.0002) continue;
+        if (Math.abs(points[j].lon - pi.lon) > 0.0003) continue;
+        if (haversine(pi.lon, pi.lat, points[j].lon, points[j].lat) <= LOOP_RADIUS_M) {
+          bestI = i;
+          bestJ = j;
+          bestLen = loopLen;
+        }
       }
     }
+    if (bestI < 0 || bestJ < 0) break;
+    const nextPoints =
+      bestJ === n - 1
+        ? points.slice(0, bestI + 1)
+        : points.slice(0, bestI + 1).concat(points.slice(bestJ));
+    // Never collapse the whole route to a single point (e.g. an intentional round trip).
+    if (nextPoints.length < 2) break;
+    points = nextPoints;
+    removedM += bestLen;
+    loops++;
   }
-
-  if (startLoopM === 0 && endLoopM === 0) {
-    return { route, startLoopM: 0, endLoopM: 0 };
-  }
+  if (loops === 0) return { route, removedM: 0, loops: 0 };
   const trimmed = buildRoute(points, route.source, route.name);
-  return { route: trimmed, startLoopM, endLoopM };
+  return { route: trimmed, removedM, loops };
 }
 
 export function routeHasElevation(route: RouteData): boolean {
