@@ -1,43 +1,46 @@
 import { describe, expect, it } from 'vitest';
 import {
-  majorRoadWidthFactor,
   ROAD_WIDTH_SCALE,
+  roadWidthFactor,
   scaleRoadWidthExpression,
 } from './roadwidth';
 
-describe('major road width scaling', () => {
-  it('targets motorway/trunk/primary, secondary and ramp/link layers on roads, bridges and tunnels', () => {
-    expect(majorRoadWidthFactor('road_trunk_primary')).toBe(ROAD_WIDTH_SCALE.motorwayTrunkPrimary);
-    expect(majorRoadWidthFactor('bridge_motorway')).toBe(ROAD_WIDTH_SCALE.motorwayTrunkPrimary);
-    expect(majorRoadWidthFactor('tunnel_trunk_primary_casing')).toBe(
-      ROAD_WIDTH_SCALE.motorwayTrunkPrimary,
-    );
-    expect(majorRoadWidthFactor('road_secondary_tertiary')).toBe(
-      ROAD_WIDTH_SCALE.secondaryTertiary,
-    );
-    expect(majorRoadWidthFactor('bridge_secondary_tertiary_casing')).toBe(
-      ROAD_WIDTH_SCALE.secondaryTertiary,
-    );
-    expect(majorRoadWidthFactor('road_link')).toBe(ROAD_WIDTH_SCALE.linkRamp);
-    expect(majorRoadWidthFactor('bridge_motorway_link_casing')).toBe(ROAD_WIDTH_SCALE.linkRamp);
+describe('road width scaling', () => {
+  it('doubles every road class and keeps the hierarchy factors for major roads', () => {
+    const all = ROAD_WIDTH_SCALE.allRoads;
+    expect(roadWidthFactor('road_trunk_primary')).toBeCloseTo(all * 1.7, 6);
+    expect(roadWidthFactor('bridge_motorway')).toBeCloseTo(all * 1.7, 6);
+    expect(roadWidthFactor('tunnel_trunk_primary_casing')).toBeCloseTo(all * 1.7, 6);
+    expect(roadWidthFactor('road_secondary_tertiary')).toBeCloseTo(all * 1.6, 6);
+    expect(roadWidthFactor('bridge_secondary_tertiary_casing')).toBeCloseTo(all * 1.6, 6);
+    expect(roadWidthFactor('road_link')).toBeCloseTo(all * 1.4, 6);
+    expect(roadWidthFactor('bridge_motorway_link_casing')).toBeCloseTo(all * 1.4, 6);
   });
 
-  it('leaves residential and path layers, and unrelated layers, unchanged', () => {
-    expect(majorRoadWidthFactor('road_minor')).toBeNull();
-    expect(majorRoadWidthFactor('road_minor_casing')).toBeNull();
-    expect(majorRoadWidthFactor('road_service_track')).toBeNull();
-    expect(majorRoadWidthFactor('road_path_pedestrian')).toBeNull();
-    expect(majorRoadWidthFactor('route-line')).toBeNull();
-    expect(majorRoadWidthFactor('building-3d')).toBeNull();
+  it('also doubles residential streets, service roads, paths and their casings', () => {
+    expect(roadWidthFactor('road_minor')).toBe(ROAD_WIDTH_SCALE.allRoads);
+    expect(roadWidthFactor('road_minor_casing')).toBe(ROAD_WIDTH_SCALE.allRoads);
+    expect(roadWidthFactor('road_service_track')).toBe(ROAD_WIDTH_SCALE.allRoads);
+    expect(roadWidthFactor('road_path_pedestrian')).toBe(ROAD_WIDTH_SCALE.allRoads);
+    expect(roadWidthFactor('bridge_street')).toBe(ROAD_WIDTH_SCALE.allRoads);
+    expect(roadWidthFactor('tunnel_minor')).toBe(ROAD_WIDTH_SCALE.allRoads);
+  });
+
+  it('leaves rail layers and non-road layers unchanged', () => {
+    expect(roadWidthFactor('road_major_rail')).toBeNull();
+    expect(roadWidthFactor('road_transit_rail_hatching')).toBeNull();
+    expect(roadWidthFactor('bridge_major_rail')).toBeNull();
+    expect(roadWidthFactor('route-line')).toBeNull();
+    expect(roadWidthFactor('building-3d')).toBeNull();
   });
 
   it('scales only the zoom >= 18 stops of a Liberty line-width expression', () => {
     const expr = ['interpolate', ['exponential', 1.2], ['zoom'], 5, 0, 7, 1, 20, 18];
-    const scaled = scaleRoadWidthExpression(expr, 1.7) as unknown[];
+    const scaled = scaleRoadWidthExpression(expr, 3.4) as unknown[];
     expect(scaled[4]).toBe(0);
     expect(scaled[6]).toBe(1);
-    expect(scaled[8]).toBe(30.6);
-    expect(scaleRoadWidthExpression(expr, 1.7)).not.toBe(expr);
+    expect(scaled[8]).toBe(61.2);
+    expect(scaleRoadWidthExpression(expr, 3.4)).not.toBe(expr);
   });
 
   it('returns undefined for unsupported expressions or invalid factors', () => {

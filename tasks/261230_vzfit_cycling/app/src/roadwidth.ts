@@ -1,26 +1,28 @@
 /**
  * Ride-view road hierarchy: Liberty's line widths stop at zoom 20, where residential
- * streets (18px) end up as wide as trunk/primary roads (18px). Scale only the major-road
- * widths at high zoom so arterial roads read clearly while minor streets stay unchanged.
+ * streets (18px) end up as wide as trunk/primary roads (18px). Every road is doubled,
+ * and major roads also keep their hierarchy factor so arterials stay clearly wider.
  */
 export const ROAD_WIDTH_SCALE = {
+  /** Every road/bridge/tunnel width is doubled from the Liberty defaults. */
+  allRoads: 2,
   motorwayTrunkPrimary: 1.7,
   secondaryTertiary: 1.6,
   linkRamp: 1.4,
 } as const;
 
-/** Scale factor for a major road layer id, or null when the layer should keep its width. */
-export function majorRoadWidthFactor(layerId: string): number | null {
+/** Width multiplier for a road/bridge/tunnel line layer id, or null when not a road. */
+export function roadWidthFactor(layerId: string): number | null {
+  if (!/^(road|bridge|tunnel)_/.test(layerId) || /rail/.test(layerId)) return null;
+  let classFactor = 1;
   if (/^(road|bridge|tunnel)_(motorway|trunk_primary)(_casing)?$/.test(layerId)) {
-    return ROAD_WIDTH_SCALE.motorwayTrunkPrimary;
+    classFactor = ROAD_WIDTH_SCALE.motorwayTrunkPrimary;
+  } else if (/^(road|bridge|tunnel)_secondary_tertiary(_casing)?$/.test(layerId)) {
+    classFactor = ROAD_WIDTH_SCALE.secondaryTertiary;
+  } else if (/^(road|bridge|tunnel)_(link|motorway_link)(_casing)?$/.test(layerId)) {
+    classFactor = ROAD_WIDTH_SCALE.linkRamp;
   }
-  if (/^(road|bridge|tunnel)_secondary_tertiary(_casing)?$/.test(layerId)) {
-    return ROAD_WIDTH_SCALE.secondaryTertiary;
-  }
-  if (/^(road|bridge|tunnel)_(link|motorway_link)(_casing)?$/.test(layerId)) {
-    return ROAD_WIDTH_SCALE.linkRamp;
-  }
-  return null;
+  return ROAD_WIDTH_SCALE.allRoads * classFactor;
 }
 
 /**

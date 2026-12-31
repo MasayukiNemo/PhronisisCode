@@ -13,7 +13,7 @@ import { MAP } from './config';
 import { haversine, type LonLat, type RouteData } from './route';
 import { SceneryController, type MapMode } from './scenery';
 import { isRideCulledLayer } from './quality';
-import { majorRoadWidthFactor, scaleRoadWidthExpression } from './roadwidth';
+import { roadWidthFactor, scaleRoadWidthExpression } from './roadwidth';
 import {
   nearestAreaName,
   nearestRoadName,
@@ -214,9 +214,9 @@ export class MapView {
         this.extrusionLayerIds.push(layer.id);
         this.map.setPaintProperty(layer.id, 'fill-extrusion-opacity', 1);
       }
-      // Make arterial roads clearly wider than residential streets at ride zoom.
+      // Double all road widths at ride zoom; major roads keep an extra hierarchy factor.
       if (layer.type === 'line') {
-        const factor = majorRoadWidthFactor(layer.id);
+        const factor = roadWidthFactor(layer.id);
         if (factor !== null) {
           const width = this.map.getPaintProperty(layer.id, 'line-width');
           const scaled = scaleRoadWidthExpression(width, factor);

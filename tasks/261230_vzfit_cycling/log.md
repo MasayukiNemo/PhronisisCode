@@ -63,6 +63,8 @@
 
 | 2026-12-31 | 根本さん「幹線道路をふとく描画できないのかしら」: Libertyのline-widthはzoom20で頭打ちになり、ride視点（zoom24.7）ではminor 18pxとtrunk/primary 18pxが同じ太さだった。src/roadwidth.tsを追加し、line-width（zoom補間）のzoom>=18の停止点だけを拡大: motorway/trunk/primary×1.7（line 30.6px・casing 37.4px）、secondary/tertiary×1.6（20.8px・27.2px）、link/motorway_link×1.4（16.1px・21px）。road/bridge/tunnelとcasingが対象、minor・route・landuseは不変。map.ts polishStyleでスタイル読込後に適用 | typecheck・テスト145件（17ファイル、roadwidth.test 4件追加）・build PASS、コードヘルス5/5 PASS。dev実測: rideでroad_trunk_primary=30.6・casing=37.4、secondary=20.8、link=16.1、minor=18（不変）、route-line=4.5（不変）、新規コンソールエラー0 |
 
+| 2026-12-31 | 根本さん「各道をそれぞれ2倍ずつできる？」: ROAD_WIDTH_SCALE.allRoads=2を追加し、road/bridge/tunnelの全line-width（rail除く）に追加13の階層係数と乗算して適用（roadWidthFactor）。最終(z20): motorway/trunk/primary 61.2px/casing74.8、secondary/tertiary 41.6/54.4、link/motorway_link 32.2/42、minor 36/40、service_track15、bridge_street36、path等も2倍。route線4.5px・rail不変。roadwidth.testを全道路2倍対応に更新（5件）し146件/17ファイル | typecheck・テスト146件・build PASS、コードヘルス5/5 PASS。dev実測: trunk61.2・casing74.8、secondary41.6・54.4、link32.2・42、minor36・casing40、service15、bridge_street36、rail2不変、route-line4.5不変、新規コンソールエラー0 |
+
 ### 招集記録
 
 - Hermes: 未知の外部 API（Web Bluetooth、公開ルーティング、地図タイル、ストリートビュー）の事実確認が必要
@@ -80,6 +82,7 @@
 - 2026-12-31 軽量化探索（神々）: Artemis（検証計画）・Gaia（設計案）・Hermes（MapLibre 6.23.1仕様・LOD/pixelRatio/overzoom調査）・Daedalus（コードホットパス・実装案）を招集。Kaiが4神の出力を統合し、Athenaは不招集（統合経路が単一・Kaiが直接統合）。Metis実装レビュー・Hayato最終ゲートを実施
 - 2026-12-31 CAD70停止時減速の修正12: 小規模なバグ修正（既存BLE/エンジンの状態判定と定数）で、実機報告とfake CSC通知テストで原因・修正が明確なため6神・Metisは不招集、Hayato最終ゲートで確認
 - 2026-12-31 幹線道路の線幅拡大（追加13）: 線幅式の純粋変換のみの小規模変更で、既存線幅の数値と対象レイヤは実データ確認済みのため6神・Metisは不招集、Hayato最終ゲートで確認
+- 2026-12-31 各道路2倍（追加14）: allRoads=2の定数追加とroadWidthFactorの対象拡張のみ（線幅式変換は共通）。小規模変更のため6神・Metisは不招集、Hayato最終ゲートで確認
 
 ### 技術疎通メモ（Hermes）
 
@@ -89,7 +92,7 @@
 
 ## 自己検証（80%とは brief.md 成功基準の必須項目に対するテスト/手動確認の通過率）
 
-- 必須項目数: 6 / 通過数: 5 / 通過率: 83%（未確認は必須1の CAD70 実機のみ）。追加要望「シンプル／情景の切替」「走行ガイド（現在地・方位・交差点）」「走行画面の軽量化」「フレームレート安定化（30fps）」「タッチして戻るループ除去」「シナリオ再生成」「OSRMフォールバック」「1漕ぎの進み設定」「勾配の体感（地平線表現を複合キューに拡張）」「CPU張り付き対策（60/30/20/15/10fps・同一フレームredraw省略・HUD5Hz）」「追加軽量化（神々探索: positionキャッシュ・gamepad50ms・padding jumpTo同梱・Map設定・地名キャッシュ制限）」「CAD70停止時の速度低下（回転イベント基準タイムアウト・下降τ0.35・惰性τ1.2）」「幹線道路の線幅拡大」は確認済み → 全19項目中18通過（95%）
+- 必須項目数: 6 / 通過数: 5 / 通過率: 83%（未確認は必須1の CAD70 実機のみ）。追加要望「シンプル／情景の切替」「走行ガイド（現在地・方位・交差点）」「走行画面の軽量化」「フレームレート安定化（30fps）」「タッチして戻るループ除去」「シナリオ再生成」「OSRMフォールバック」「1漕ぎの進み設定」「勾配の体感（地平線表現を複合キューに拡張）」「CPU張り付き対策（60/30/20/15/10fps・同一フレームredraw省略・HUD5Hz）」「追加軽量化（神々探索: positionキャッシュ・gamepad50ms・padding jumpTo同梱・Map設定・地名キャッシュ制限）」「CAD70停止時の速度低下（回転イベント基準タイムアウト・下降τ0.35・惰性τ1.2）」「幹線道路の線幅拡大」「各道路2倍（追加14）」は確認済み → 全20項目中19通過（95%）
 - 検証方法:
   - 成功基準1（CAD70 BLE ±5rpm・2.5秒0rpm・再接続・逆回転記録）: 未確認。接続UI・CSCパーサ・ユニットテスト（csc.test.ts・ble.test.ts）は実装済み。実機確認待ち
   - 成功基準2（始点終点→ルート10秒以内・フォールバック）: BRouter 生成・描画・20秒タイムアウト→直線フォールバックをブラウザ確認済み。シナリオ36本は焼き込み読込
@@ -109,7 +112,8 @@
   - 追加要件11（神々探索の追加軽量化）: engine.test に positionのsキャッシュ（同sで同一参照・更新後とreset後に再計算）、sensors.test に getGamepads 50msポーリング（同タイミング3回で1回、60ms後2回目）を追加し139件。ブラウザdev実測（情景・軽量・30fps・5km#1）: 停車中1.5秒のredraw 0回、走行中redraw 6.9ms中央値/p95 15.8ms、地名（関田名古屋線/瑞穂区 下山町二丁目 付近）取得、simple/scenery切替（背景色・sky復元）、HUD/速度/勾配追従、新規コンソールエラー0。CPUプロファイル: 変更前12秒（GC 550ms、getGamepads 113ms、updateCamera 128ms）→変更後8.6秒（idle 3.06s、program 0.91s、GC 0.43s、getGamepads/updateCameraは上位30から消失。時間長が異なるため秒あたりGCは45.8→50.0msで有意差なし、参考値）。不採用: 建物OFF/高さフィルタ（redraw時間に明確な差なし）、LOD(19→17タイル)、情景sky/fog撤去、建物スケール補間撤去、ソースmaxzoom13、minimap Canvas2D化、解像度0.5追加
   - 修正12（CAD70実機報告: 停止しても速度が落ちない）: ble.test のタイムアウトテストを回転イベント基準（回転間隔1秒→2.1秒で60rpm維持、2.3秒で0）に更新し、同回転数の通知を5回受け続けても0rpm・再回転で復帰するテストを追加。engine.test に90rpmから3秒停止でケイデンス<1・速度<開始の30%を追加（141件）。ブラウザ確認はプレビュー再読込後に実機CAD70で根本さん確認待ち（ロジックはfake CSC通知とfake timerで検証）
   - 追加要件13（幹線道路の線幅拡大）: roadwidth.test 4件（対象レイヤ判定: road/bridge/tunnelのmotorway/trunk/primary/trunk_primary_casing・secondary/tertiary・link/motorway_linkとcasing、minor/service/path/route/buildingは対象外、line-width式のzoom>=18停止点のみ×1.7、非対応式・不正係数はundefined）。dev実測: rideでroad_trunk_primaryの最終停止点30.6・casing37.4、road_secondary_tertiary20.8、road_link16.1、road_minor18不変、route-line4.5不変、新規コンソールエラー0。145件（17ファイル）
-  - 自動テスト: 145件 PASS（17ファイル）、typecheck PASS、build PASS、code_health_check 5/5 PASS
+  - 追加要件14（各道路2倍）: roadwidth.testを5件に更新（全road/bridge/tunnelにallRoads=2、幹線は×2×1.7=3.4・×2×1.6=3.2・×2×1.4=2.8、minor/service/path/bridge_street/tunnel_minor=2、rail・route-line・building-3dは対象外、式のzoom>=18拡大3.4倍、無効入力undefined）。dev実測: trunk61.2/casing74.8、secondary41.6/54.4、link32.2/42、minor36/40、service15、bridge_street36、rail2不変、route-line4.5不変、新規エラー0。146件（17ファイル）
+  - 自動テスト: 146件 PASS（17ファイル）、typecheck PASS、build PASS、code_health_check 5/5 PASS
   - 未完: CAD70 実機での通し検証（T1/T7、停止時減速の実機再確認を含む）
 
 ## Hayatoゲート結果（4点バイナリ判定）
@@ -138,6 +142,8 @@
 - 2026-12-31 CAD70停止時減速（修正12）の最終ゲート: PASS（BLOCK/WARNなし）。1.仕様逸脱=PASS（回転イベント基準の鮮度・間隔×2.2を1.0〜2.5sにクランプ・無通知2.5s維持・cadenceDropTauSec0.35・tauCoastSec1.2・attach/onDisconnected/disconnectのresetを確認、141件・typecheck再実行PASS）。2.致命傷=PASS（初回/長時間ギャップ後、同一回転数周期通知、16bitラップ、逆回転、通知途絶、切断時reset、engine下降τ0.35/上昇τ0.8/惰性1.2・3秒停止テスト成立を確認）。3.手続き=PASS（招集記録・自己検証141件・18項目中17通過94%・実機再確認待ち明記）。4.軌跡=PASS（原因と対策・数値の整合）。既知の限界: 回転間隔2.5秒超（目安24rpm未満）は2.5秒タイムアウトで0（仕様と整合）
 
 - 2026-12-31 幹線道路線幅拡大（追加13）の最終ゲート: PASS（BLOCK/WARNなし）。1.仕様逸脱=PASS（zoom>=18停止点のみ×1.7/1.6/1.4、road/bridge/tunnel+casing、minor/route不変、polishStyle適用がコード/README/brief/plan/logで一致、145件/17ファイル・typecheck再実行PASS、数値30.6/37.4/20.8/27.2/16.1/21が式と整合）。2.致命傷=PASS（対象ID・本体とcasingの比率維持・zoom<18非変更・元式不変・非対応入力は未適用・polishStyle内の他処理と非干渉・scenery.tsはline-width非接触・dev反映確認）。3.手続き=PASS（招集記録・自己検証145件・19項目18通過95%・ファイル整合）。4.軌跡=PASS（実測値と不採用理由の記載整合）。補足: ミニ地図は別Mapインスタンスで対象外
+
+- 2026-12-31 各道路2倍（追加14）の最終ゲート: PASS（BLOCK/WARNなし）。1.仕様逸脱=PASS（追加13の階層係数×allRoads=2の関係と61.2/74.8・41.6/54.4・32.2/42・minor36/40・service15・bridge_street36・route4.5不変がbrief/README/plan/log/実装で一致、146件/17ファイル・typecheck再実行PASS）。2.致命傷=PASS（rail除外・対象ID網羅・本体/casing同比率・zoom<18不変・旧関数名参照なし・二重乗算なし・polishStyle内の他処理と非干渉・dev反映/新規エラー0）。3.手続き=PASS（招集記録・自己検証146件/20項目19通過95%・ファイル整合）。4.軌跡=PASS（実測・テスト・ドキュメント数値整合、不採用理由記載）
 
 ## エスカレーション
 
