@@ -13,7 +13,6 @@ import {
   gradePitchFor,
   gradeZoomFor,
   horizonOffsetForGrade,
-  speedLineOpacity,
 } from './gradefeel';
 import {
   entryToRoute,
@@ -111,7 +110,6 @@ const els = {
   hudDist: $('hud-dist'),
   hudRem: $('hud-rem'),
   hudGrade: $('hud-grade'),
-  speedLines: $('ride-speedlines'),
   hudTime: $('hud-time'),
   hudBearing: $('hud-bearing'),
   hudBearingDeg: $('hud-bearing-deg'),
@@ -445,10 +443,8 @@ function readCamInputs(): void {
 let mapMode: MapMode = loadMapMode();
 let mapQuality: MapQuality = loadMapQuality();
 let developmentM: number = loadDevelopment();
-/** Smoothed grade used for horizon/pitch/zoom/speed-line cues. */
+/** Smoothed grade used for horizon/pitch/zoom cues. */
 let gradeNow = 0;
-let lastSpeedLineOpacity = -1;
-let lastVpShiftPx = Number.NaN;
 let rideFps: RideFps = loadRideFps();
 /** Timestamp of the last ride render; used to pace frames at rideFps (default 30fps). */
 let lastRideRenderAt = 0;
@@ -922,10 +918,6 @@ function startRide(): void {
   profileHandle.update(0);
   resetRideGuidance(route);
   gradeNow = 0;
-  lastSpeedLineOpacity = -1;
-  lastVpShiftPx = Number.NaN;
-  els.speedLines.style.opacity = '0';
-  els.speedLines.classList.remove('active');
   acc = 0;
   lastFrameAt = performance.now();
   lastHudAt = 0;
@@ -967,12 +959,6 @@ function updateCamera(): void {
   // Padding shifts map content (and the rider) by shift/2; counter-shift the rider icon so
   // only the horizon/scene moves vertically with the slope.
   const appliedShift = topPad - basePad;
-  // Keep the downhill speed-line vanishing point aligned with the horizon that actually moved.
-  const vpShiftPx = Math.round((appliedShift / 2) * 10) / 10;
-  if (vpShiftPx !== lastVpShiftPx) {
-    lastVpShiftPx = vpShiftPx;
-    els.speedLines.style.setProperty('--vp-shift', `${vpShiftPx.toFixed(1)}px`);
-  }
   mapView.updateRide(pos, pos.heading, look, pitch, zoom, topPad, -appliedShift / 2);
 }
 
@@ -1269,13 +1255,6 @@ function frame(now: number): void {
       gradeNow += (engine.grade - gradeNow) * kGrade;
       if (Math.abs(engine.grade - gradeNow) < 0.0002) gradeNow = engine.grade;
       updateCamera();
-      const lines = Math.round(speedLineOpacity(gradeNow, engine.v * 3.6) * 100) / 100;
-      if (lines !== lastSpeedLineOpacity) {
-        lastSpeedLineOpacity = lines;
-        els.speedLines.style.opacity = lines.toFixed(2);
-        // Run the CSS streak animation only while the overlay is visible.
-        els.speedLines.classList.toggle('active', lines > 0);
-      }
       updateCompassNeedle(engine.position().heading);
       if (now - lastMiniAt > 500) {
         lastMiniAt = now;

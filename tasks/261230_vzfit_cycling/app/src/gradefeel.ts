@@ -7,7 +7,6 @@
  *  - camera pitch (uphill only: the road looms and the horizon rises; downhill keeps the
  *    base pitch because P1 at 88deg has almost no room up to maxPitch 89)
  *  - zoom breathing (uphill narrows in, downhill widens out)
- *  - speed-line overlay opacity (downhill and fast only)
  */
 import { CAM_LIMITS } from './config';
 
@@ -26,9 +25,6 @@ export interface GradeFeelParams {
   zoomDown: number;
   /** Smoothing time constant for the grade tracker. */
   tauSec: number;
-  speedLineMinKmh: number;
-  speedLineFullKmh: number;
-  speedLineMaxOpacity: number;
   minPitch: number;
   maxPitch: number;
   minZoom: number;
@@ -43,9 +39,6 @@ export const GRADE_FEEL: GradeFeelParams = {
   zoomUp: 0.12,
   zoomDown: 0.25,
   tauSec: 0.5,
-  speedLineMinKmh: 24,
-  speedLineFullKmh: 36,
-  speedLineMaxOpacity: 0.32,
   minPitch: CAM_LIMITS.pitch.min,
   maxPitch: CAM_LIMITS.pitch.max,
   minZoom: CAM_LIMITS.zoom.min,
@@ -120,19 +113,4 @@ export function gradeZoomFor(
       ? Math.min(s * p.zoomUp, Math.max(0, p.maxZoom - baseZoom))
       : -Math.min(-s * p.zoomDown, Math.max(0, baseZoom - p.minZoom));
   return baseZoom + delta;
-}
-
-/** Opacity (0..max) of the downhill speed-line overlay for a grade and speed. */
-export function speedLineOpacity(
-  grade: number,
-  speedKmh: number,
-  p: GradeFeelParams = GRADE_FEEL,
-): number {
-  if (!Number.isFinite(speedKmh)) return 0;
-  const s = gradeStrength(grade, p.gradeRef, p.deadband);
-  if (s >= 0) return 0;
-  const span = p.speedLineFullKmh - p.speedLineMinKmh;
-  if (span <= 0) return 0;
-  const speedT = Math.max(0, Math.min(1, (speedKmh - p.speedLineMinKmh) / span));
-  return Math.max(0, Math.min(1, -s)) * speedT * p.speedLineMaxOpacity;
 }

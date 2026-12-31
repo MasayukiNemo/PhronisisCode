@@ -5,7 +5,6 @@ import {
   gradeStrength,
   gradeZoomFor,
   horizonOffsetForGrade,
-  speedLineOpacity,
 } from './gradefeel';
 
 describe('grade feel', () => {
@@ -21,11 +20,7 @@ describe('grade feel', () => {
     expect(gradePitchFor(0.003, 88)).toBe(88);
     expect(gradeZoomFor(0, 24.7)).toBe(24.7);
     expect(gradeZoomFor(-0.003, 24.7)).toBe(24.7);
-    expect(speedLineOpacity(0, 40)).toBe(0);
-    expect(speedLineOpacity(-0.003, 40)).toBe(0);
-    expect(speedLineOpacity(0.03, 40)).toBe(0);
-    // Invalid speed / parameters never produce NaN.
-    expect(speedLineOpacity(-0.05, Number.NaN)).toBe(0);
+    // Invalid parameters never produce NaN.
     expect(gradeStrength(0.03, Number.NaN)).toBe(0);
     expect(gradeStrength(0.03, 0.025, Number.NaN)).toBe(0);
     // Just past the deadband the effect starts from zero smoothly.
@@ -75,16 +70,4 @@ describe('grade feel', () => {
     expect(gradeZoomFor(-0.03, 16)).toBe(16);
   });
 
-  it('shows speed lines only when downhill and fast', () => {
-    expect(speedLineOpacity(-0.03, 20)).toBe(0);
-    expect(speedLineOpacity(-0.03, 24)).toBe(0);
-    expect(speedLineOpacity(-0.03, 30)).toBeGreaterThan(0.1);
-    expect(speedLineOpacity(-0.03, 40)).toBeGreaterThan(speedLineOpacity(-0.03, 30));
-    // tanh strength saturates: a steep downhill and fast speed reach the cap.
-    expect(speedLineOpacity(-0.5, 60)).toBeCloseTo(GRADE_FEEL.speedLineMaxOpacity, 2);
-    // A moderate city descent already reads at normal riding speed.
-    expect(speedLineOpacity(-0.03, 32)).toBeGreaterThan(0.15);
-    // Steeper downhill gives stronger lines at the same speed.
-    expect(speedLineOpacity(-0.04, 35)).toBeGreaterThan(speedLineOpacity(-0.01, 35));
-  });
 });
