@@ -41,6 +41,10 @@
 | 2026-12-31 | 情景版の設計レビュー: Yuna（B照合: 方向一致、sky/fog/lightの初期値保存・polish後の元値記録・建物height非上書きを条件）、Hayato（sky/lightもgetSky/getLightで保存、背景はレイヤー色の上書き＋復元、レイヤー欠落ガード）。paint上書きは bridge/tunnel を含めグループ化、元値は getPaintProperty で undefined のプロパティをスキップ、sky/lightは保存値から復元（light未設定時は既定値）に修正 | 反映済み |
 | 2026-12-31 | 情景版の実装レビュー（Metis）: 肯定（単一地図の実行時オーバーレイで要件を構造的に満たす）。P1: apply/restore往復の自動テストがない→適用・復元ロジックを src/scenery.ts の SceneryController（SceneryTarget 最小インターフェース）へ切り出し、偽マップで往復復元・未知レイヤー/プロパティskip・warn1回・同モード再適用なし・部分light/sky復元のテストを追加（73→77件）。P2: 部分light/skyは既定値へリセット後に元値再適用、skip時に一度だけ console.warn、bridge_path_pedestrian_casing 追加、重複ヘルパ統合、#map CSS背景の出典コメント、建物式テストを分岐数/閾値/色数検証に強化、MAP_MODE_KEY 文字列断言、HTMLボタンに初期 aria-pressed 追加 | 反映済み・再検証: 77件PASS・build PASS、ブラウザで全60 override適用・欠落0・simple復元一致・scenery復元・新規エラー0 |
 | 2026-12-31 | 最終検証: 全60 paint override が現行 Liberty に実在・ブラウザで適用確認（欠落0、scenery警告なし）。typecheck・test 77件・build・preview（エラー0）PASS。`python scripts/code_health_check.py --no-color` 5/5 PASS | 完了（Hayato WARN・帳簿修正済み） |
+| 2026-12-31 | 根本さん要望「今どこを走ってるか・大きな交差点のガイド・方位」: src/guidance.ts（ルート形状から40°以上の曲がり角抽出、8m窓でR30カーブ誤検出回避、近接マージ、始点25m/終点20m除外、activeCue=経路s基準250m先読み・通過4m猶予、16方位、距離表記、ゴール通知120m）、src/location.ts（読み込み済み OpenMapTiles の place/transportation_name から最寄り道路名・区+町丁目を算出、重複排除、class優先・距離上限）。MapView.locate を追加し、main.ts で HUDナビ（回転コンパス針＋方位16+角度、道路名、町名）と上部中央ガイドバナー（方向アイコン＋距離＋方向＋曲がった先の道路名、ゴール旗）を1秒/700msスロットで更新。追加APIなし | typecheck PASS・テスト102件PASS（guidance/location 追加）・build PASS。ブラウザ dev/preview で HUD方位とコンパス回転、道路名・町名の追従（下山町二丁目→田辺通四丁目→師長町）、「50m先 左折」→「40m先 左折」→「まもなく 左折」→次ガイド→非表示、直線55mルートで「まもなくゴール/残り55m」、新規エラー0を確認 |
+| 2026-12-31 | 走行ガイドの設計レビュー: Yuna（B照合: 方向一致、35°形状閾値だけでは「大きな交差点」と雑音化、道路名なしでも方向は残す・フォールバックを先に）、Hayato（class優先・距離上限、曲がった先が同じ道名なら出さない、経路s基準、連続小角度はマージ、1秒更新、方位は針+角度で足る）。反映: 8m窓・40°閾値・group/merge、タイル未取得は前回値/座標フォールバック、前後15mの道路名比較、更新1秒、曲がった先が取れない場合は方向のみ | 反映済み |
+| 2026-12-31 | 走行ガイドの実装レビュー（Metis）: 肯定（純粋ロジックとDOM配線分離、既存経路未変更）。P1: (1) 近接する逆方向の曲がり角が1つに潰れる→GROUP_GAP 4m・MERGE 12m・同符号のみ統合に変更し、階段状の右→左15mで2件保持、同方向8mは1件に統合のテスト追加 (2) 曲がった先道路名の無限リトライ→MapView.locateRoad（transportation_nameのみ）を追加し、同一路名確定/6回上限でネガティブキャッシュ、前後比較を turnOntoRoad 純関数化 (3) 別道路を拾う余地→道路名の最大距離を40m→25mに短縮。P2: 未取得時の1秒再試行・3回連続失敗で道路名なし/座標表示・コンパス針を毎フレーム更新・aria-liveを操縦種別変更時のみの別領域に分離・狭幅メディアクエリ・haversineをroute.tsに一本化・フィーチャ変換をlocation.tsへ移しテスト追加・catchは初回のみwarn | 反映済み（106件PASS・ブラウザ再確認） |
+| 2026-12-31 | 走行ガイドの最終検証: typecheck・テスト106件・build・preview PASS、dev/preview で新規コンソールエラー0。HUD方位/回転コンパス/道路名/町名、曲がり角ガイドの距離更新・approach強調（20m以内で枠と文字がアクセント色）・通過後の次ガイド・ゴール通知を確認 | 完了（Hayato WARN指摘3点対応済み） |
 
 ### 招集記録
 
@@ -51,6 +55,7 @@
 - Hayato: トライアングル必須。刺突＋最終手続き検証（2026-12-31 情景版は設計刺突と最終ゲートWARN）
 - Athena: 5体の出力統合が必要
 - Metis: 初回仕様策定時は不招集（実装対象がない）。2026-12-31 情景版切替の実装レビューで招集
+- 2026-12-31 走行ガイド: Yuna（設計B照合）・Hayato（設計刺突）。6神は不招集（既存タイル/APIの確認はKaiが実行時検証済み、単一方式で明確、実装はguidance/locationの2モジュール＋main/map配線）。Metis は実装レビューで招集
 - 2026-12-31 情景版切替: Hermes は既存の MapLibre 仕様を node_modules の d.ts と実行時確認で済ませ不招集、Gaia/Artemis/Athena は単一方式で明確なため不招集
 
 ### 技術疎通メモ（Hermes）
@@ -61,7 +66,7 @@
 
 ## 自己検証（80%とは brief.md 成功基準の必須項目に対するテスト/手動確認の通過率）
 
-- 必須項目数: 6 / 通過数: 5 / 通過率: 83%（未確認は必須1の CAD70 実機のみ）。追加要望「シンプル／情景の切替」は確認済み → 全7項目中6通過（86%）
+- 必須項目数: 6 / 通過数: 5 / 通過率: 83%（未確認は必須1の CAD70 実機のみ）。追加要望「シンプル／情景の切替」「走行ガイド（現在地・方位・交差点）」は確認済み → 全8項目中7通過（88%）
 - 検証方法:
   - 成功基準1（CAD70 BLE ±5rpm・2.5秒0rpm・再接続・逆回転記録）: 未確認。接続UI・CSCパーサ・ユニットテスト（csc.test.ts・ble.test.ts）は実装済み。実機確認待ち
   - 成功基準2（始点終点→ルート10秒以内・フォールバック）: BRouter 生成・描画・20秒タイムアウト→直線フォールバックをブラウザ確認済み。シナリオ36本は焼き込み読込
@@ -70,7 +75,8 @@
   - 成功基準5（APIキー・課金・バックエンドなし・localhost動作・デモ退避）: ブラウザで localhost / 本番preview 動作確認。未接続時はデモ走行に退避
   - 成功基準6（シード→開始 3操作以内）: シナリオ選択→このコースを走る の2操作で開始確認
   - 追加要件（シンプル／情景の切替）: scenery.test.ts 10件（表示モード保存・上書き定義・SceneryControllerの適用/復元/未知レイヤーskip/部分light・sky復元）、scenery.ts の全60 override を Liberty 実レイヤ/プロパティと照合（欠落0、ブラウザでも全件適用を確認）。ブラウザで既定 simple 無変更、設定/視点パネルで情景適用、simple 復元で Liberty 既定値に完全一致、走行中切替でカメラ(pitch88/zoom24.7/center/bearing)・ルート・建物height式を維持、リロードで情景復元、preview でもエラー0を確認
-  - 自動テスト: 77件 PASS（11ファイル）、typecheck PASS、build PASS、code_health_check 5/5 PASS
+  - 追加要件2（走行ガイド）: guidance.test.ts・location.test.ts 計29件（曲がり角抽出: 直進0・右/左/急/斜め・ゆるい曲がり/R30曲線除外・始点終点除外・階段状の逆方向2件保持・同方向8m統合、activeCue、16方位、距離表記、turnOntoRoad、線分距離、最寄り道路名と除外class/25m上限、区+町丁目の合成・class優先・重複排除・範囲外、フィーチャ抽出）。ブラウザで方位「北北西343°」＋コンパス針回転、道路名「関田名古屋線」、町名追従、ガイド「50m先 左折」→「30m先 左折」→「まもなく 左折」（approachクラスで枠・文字をアクセント強調）→次ガイド→非表示、ゴール「まもなくゴール/残り55m」を確認。dev/preview とも新規エラー0
+  - 自動テスト: 106件 PASS（13ファイル）、typecheck PASS、build PASS、code_health_check 5/5 PASS
   - 未完: CAD70 実機での通し検証（T1/T7）
 
 ## Hayatoゲート結果（4点バイナリ判定）
@@ -85,6 +91,7 @@
 - 二巡目後チェック（2026-12-31）: 1.宣言と実体=一致（usingBle全削除・sensor.connected直読み、タイムアウト20s+Abort、5m拒否、TAP_TIMEOUT_MAX_MS=4500、CAM_LIMITS一本化、attach失敗リスナー解除/onDisconnectedガード、テスト48件PASS・tsc/build PASS、commit 5a3438b/f85d16fとdiff一致）。2.致命傷なし。ただし最大の穴は ble.ts（約185行修正）の自動テストが0件で模擬BLE手動1回が唯一の根拠。3.手続き=1巡目→修正→ブラウザ実測→2巡目→回帰修正の順が追跡可能。4.完了宣言=無条件完了は不可、「ソフトウェア完了・実機検証待ち」の条件付き完了まで
 - 判定: WARN（コード品質はPASS相当、残る判定条件は実機CAD70＋ゲームパッド＋ble.ts自動テスト）
 - 2026-12-31 情景版切替の最終ゲート: WARN（BLOCKなし）。1.仕様逸脱=PASS（既定simple不変・両パネル切替・localStorage・走行中非破壊・元paint/sky/light復元・ミニ地図simple固定・テスト77件）。2.致命傷=PASS。3.手続き=PASS（ただし自己検証欄が旧状態）。4.軌跡=WARN（briefの情景行が2行重複、自己検証欄が旧状態）。指摘対応: briefの重複行を1行に統合し、自己検証を追加要件込みで更新。あわせてMetisレビューのP1/P2（SceneryController切出し＋往復テスト、部分light/sky復元、skip警告、aria-pressed、式テスト強化）を反映し、77件PASS・ブラウザ再検証済み
+- 2026-12-31 走行ガイドの最終ゲート: WARN（BLOCKなし）。指摘3点: (1) brief成功基準の「接近で強調」が未実装 → 20m以内で `.ride-guide.approach`（枠・文字をアクセント強調）を追加しブラウザで確認 (2) brief判断表の閾値35°と実装40°の不一致 → 40°に統一 (3) 情景版の完了チェックが[ ]に戻っていた → [x]に復元。その後MetisレビューP1/P2（階段交差点の2件保持、locateRoad・リトライ上限・ネガティブキャッシュ、道路名25m、コンパス毎フレーム、aria-live分離、狭幅対応、haversine一本化、抽出テスト）を反映し106件PASS・ブラウザ再確認済み
 
 ## エスカレーション
 

@@ -117,7 +117,43 @@
             <div><label>勾配</label><b id="hud-grade">+0.0</b><span>%</span></div>
             <div><label>時間</label><b id="hud-time">00:00</b></div>
           </div>
+          <div class="hud-nav">
+            <div class="compass" role="img" aria-label="方位コンパス（赤が北）">
+              <svg viewBox="0 0 44 44" width="42" height="42" aria-hidden="true">
+                <circle
+                  cx="22"
+                  cy="22"
+                  r="20"
+                  fill="rgba(10, 16, 30, 0.55)"
+                  stroke="rgba(160, 200, 255, 0.35)"
+                />
+                <g id="compass-needle">
+                  <path d="M22 7 L26.5 22 L22 20 L17.5 22 Z" fill="#ff7b7b" />
+                  <path d="M22 37 L26.5 22 L22 24 L17.5 22 Z" fill="#dfe8ff" opacity="0.9" />
+                </g>
+                <circle cx="22" cy="22" r="2" fill="#0a0f1e" />
+              </svg>
+            </div>
+            <div class="nav-info">
+              <div class="bearing-row">
+                <span class="nav-label">方位</span>
+                <b id="hud-bearing">北</b>
+                <span id="hud-bearing-deg">0°</span>
+              </div>
+              <div class="loc-line road" id="hud-road">位置情報を取得中…</div>
+              <div class="loc-line area" id="hud-area"></div>
+            </div>
+          </div>
         </div>
+
+        <div id="ride-guide" class="ride-guide hidden">
+          <span id="guide-icon" class="guide-icon" aria-hidden="true"></span>
+          <div class="guide-body">
+            <div id="guide-main" class="guide-main"></div>
+            <div id="guide-sub" class="guide-sub"></div>
+          </div>
+        </div>
+        <span id="guide-announce" class="sr-only" aria-live="polite"></span>
 
         <div class="ride-top">
           <span id="ride-source" class="status" data-state="idle">デモ走行</span>

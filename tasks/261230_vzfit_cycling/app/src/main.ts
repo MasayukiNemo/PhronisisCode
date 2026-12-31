@@ -20,7 +20,18 @@ import { MiniMap, type MiniMapSize } from './minimap';
 import { createProfile, type ProfileHandle } from './profile';
 import { loadStaticRoute, routeBetween } from './routing';
 import { SCENARIOS, scenarioViaText, scenariosForKm, type ScenarioDef } from './scenarios';
-import { sampleAt, type LonLat, type RouteData } from './route';
+import {
+  activeCue,
+  buildRouteCues,
+  compassLabel,
+  cueInstruction,
+  cueSide,
+  formatCueDistance,
+  GOAL_NOTICE_M,
+  turnOntoRoad,
+  type RouteCue,
+} from './guidance';
+import { sampleAt, haversine, type LonLat, type RouteData, type RoutePoint } from './route';
 import { isMapMode, loadMapMode, saveMapMode, type MapMode } from './scenery';
 import { ScreenWakeLock } from './wakelock';
 import { BleCadenceSensor, type SensorState } from './ble';
@@ -75,6 +86,16 @@ const els = {
   hudRem: $('hud-rem'),
   hudGrade: $('hud-grade'),
   hudTime: $('hud-time'),
+  hudBearing: $('hud-bearing'),
+  hudBearingDeg: $('hud-bearing-deg'),
+  compassNeedle: document.getElementById('compass-needle') as unknown as SVGGElement,
+  hudRoad: $('hud-road'),
+  hudArea: $('hud-area'),
+  rideGuide: $('ride-guide'),
+  guideIcon: $('guide-icon'),
+  guideMain: $('guide-main'),
+  guideSub: $('guide-sub'),
+  guideAnnounce: $('guide-announce'),
   rideSource: $('ride-source'),
   btnRideBle: $<HTMLButtonElement>('btn-ride-ble'),
   btnMinimap: $<HTMLButtonElement>('btn-minimap'),
@@ -136,6 +157,25 @@ let engine: RideEngine | null = null;
 let demoSource: KeyboardCadenceSource | null = null;
 let profileHandle: ProfileHandle | null = null;
 let currentAbort: AbortController | null = null;
+
+// Ride navigation state (compass / current place / turn-by-turn guide).
+let routeCues: RouteCue[] = [];
+/** Resolved 'turn onto' road per cue index ('' = confirmed no distinct road to name). */
+const cueRoadNames = new Map<number, string>();
+const cueRoadAttempts = new Map<number, number>();
+const CUE_ROAD_MAX_ATTEMPTS = 6;
+let lastCueLookupAt = 0;
+let lastLocAt = 0;
+let lastLocPos: LonLat | null = null;
+let lastLocMissing = false;
+let locFailStreak = 0;
+let locAreaFailStreak = 0;
+let lastBearingKey = '';
+let lastNeedleRot = '';
+let lastGuideKey = '';
+let guideSvgKey = '';
+let lastAnnounceKey = '';
+let announceNonce = false;
 
 let acc = 0;
 let lastFrameAt = performance.now();
@@ -775,6 +815,7 @@ function startRide(): void {
   camNow.topPad = 0;
   profileHandle = createProfile(els.profile, route);
   profileHandle.update(0);
+  resetRideGuidance(route);
   acc = 0;
   lastFrameAt = performance.now();
   lastHudAt = 0;
@@ -809,6 +850,167 @@ function updateCamera(): void {
   mapView.updateRide(pos, pos.heading, look, camNow.pitch, camNow.zoom, camNow.topPad);
 }
 
+const GUIDE_ICON_LEFT =
+  '<svg viewBox="0 0 24 24"><path d="M16 21v-8a4 4 0 0 0-4-4H7"/><path d="M11 5 7 9l4 4"/></svg>';
+const GUIDE_ICON_RIGHT =
+  '<svg viewBox="0 0 24 24"><path d="M8 21v-8a4 4 0 0 1 4-4h5"/><path d="M13 5l4 4-4 4"/></svg>';
+const GUIDE_ICON_GOAL =
+  '<svg viewBox="0 0 24 24"><path d="M6 21V4"/><path d="M6 5h11l-2 4 2 4H6"/></svg>';
+
+function resetRideGuidance(r: RouteData): void {
+  routeCues = buildRouteCues(r);
+  cueRoadNames.clear();
+  cueRoadAttempts.clear();
+  lastCueLookupAt = 0;
+  lastLocAt = 0;
+  lastLocPos = null;
+  lastLocMissing = false;
+  locFailStreak = 0;
+  locAreaFailStreak = 0;
+  lastBearingKey = '';
+  lastNeedleRot = '';
+  lastGuideKey = '';
+  guideSvgKey = '';
+  lastAnnounceKey = '';
+  els.rideGuide.classList.add('hidden');
+  els.rideGuide.classList.remove('approach');
+  els.guideIcon.innerHTML = '';
+  els.guideMain.textContent = '';
+  els.guideSub.textContent = '';
+  els.guideSub.classList.add('hidden');
+  els.guideAnnounce.textContent = '';
+  els.hudBearing.textContent = '北';
+  els.hudBearingDeg.textContent = '0°';
+  els.compassNeedle.setAttribute('transform', 'rotate(0 22 22)');
+  els.hudRoad.textContent = '位置情報を取得中…';
+  els.hudArea.textContent = '';
+}
+
+/** Rotate the north needle every frame so it matches the 60fps map rotation. */
+function updateCompassNeedle(heading: number): void {
+  const rot = (-heading).toFixed(1);
+  if (rot === lastNeedleRot) return;
+  lastNeedleRot = rot;
+  els.compassNeedle.setAttribute('transform', `rotate(${rot} 22 22)`);
+}
+
+function updateNavigationHud(pos: RoutePoint): void {
+  if (!route || !engine) return;
+  const heading = ((pos.heading % 360) + 360) % 360;
+  const bearingKey = `${compassLabel(heading)}|${Math.round(heading) % 360}`;
+  if (bearingKey !== lastBearingKey) {
+    lastBearingKey = bearingKey;
+    els.hudBearing.textContent = compassLabel(heading);
+    els.hudBearingDeg.textContent = `${Math.round(heading) % 360}°`;
+  }
+
+  const now = performance.now();
+  if (now - lastLocAt >= 1000) {
+    const moved =
+      !lastLocPos || haversine(lastLocPos.lon, lastLocPos.lat, pos.lon, pos.lat) >= 8;
+    // While nothing is resolved yet, keep retrying every second even when stopped.
+    if (moved || lastLocAt === 0 || lastLocMissing) {
+      lastLocAt = now;
+      lastLocPos = { lon: pos.lon, lat: pos.lat };
+      const loc = mapView.locate(pos.lon, pos.lat);
+      lastLocMissing = !loc.road && !loc.area;
+      if (loc.road) {
+        locFailStreak = 0;
+        if (els.hudRoad.textContent !== loc.road) els.hudRoad.textContent = loc.road;
+      } else {
+        locFailStreak++;
+        if (locFailStreak >= 3) {
+          if (els.hudRoad.textContent !== '道路名なし') els.hudRoad.textContent = '道路名なし';
+        }
+      }
+      if (loc.area) {
+        locAreaFailStreak = 0;
+        const areaText = `${loc.area} 付近`;
+        if (els.hudArea.textContent !== areaText) els.hudArea.textContent = areaText;
+      } else {
+        locAreaFailStreak++;
+        if (locAreaFailStreak >= 3) {
+          const coords = `${pos.lat.toFixed(4)}, ${pos.lon.toFixed(4)}`;
+          if (els.hudArea.textContent !== coords) els.hudArea.textContent = coords;
+        }
+      }
+    }
+  }
+
+  const s = engine.s;
+  const active = activeCue(routeCues, s);
+  let main = '';
+  let sub = '';
+  let svg = '';
+  let approach = false;
+  let announce = '';
+  let announceKey = '';
+  if (active) {
+    const instruction = cueInstruction(active.cue.kind);
+    main = `${formatCueDistance(active.distanceM)} ${instruction}`;
+    approach = active.distanceM < 20;
+    svg = cueSide(active.cue.kind) === 'left' ? GUIDE_ICON_LEFT : GUIDE_ICON_RIGHT;
+    let road = cueRoadNames.get(active.index);
+    if (road === undefined) {
+      const attempts = cueRoadAttempts.get(active.index) ?? 0;
+      if (attempts < CUE_ROAD_MAX_ATTEMPTS && now - lastCueLookupAt >= 700) {
+        lastCueLookupAt = now;
+        cueRoadAttempts.set(active.index, attempts + 1);
+        const before = sampleAt(route, Math.max(0, active.cue.s - 15));
+        const after = sampleAt(route, Math.min(route.total, active.cue.s + 15));
+        const beforeRoad = mapView.locateRoad(before.lon, before.lat);
+        const afterRoad = mapView.locateRoad(after.lon, after.lat);
+        const onto = turnOntoRoad(beforeRoad, afterRoad);
+        if (onto) {
+          road = onto;
+          cueRoadNames.set(active.index, road);
+        } else if (afterRoad !== null || attempts + 1 >= CUE_ROAD_MAX_ATTEMPTS) {
+          // Same named road before/after (nothing to name) or retries exhausted.
+          cueRoadNames.set(active.index, '');
+        }
+      }
+    }
+    if (road) sub = `→ ${road}`;
+    announce = `${instruction}${road ? `、${road}` : ''}`;
+    announceKey = `cue:${active.index}:${announce}`;
+  } else if (route.total - s <= GOAL_NOTICE_M) {
+    main = 'まもなくゴール';
+    sub = `残り ${Math.max(0, Math.round(route.total - s))}m`;
+    svg = GUIDE_ICON_GOAL;
+    announce = 'まもなくゴール';
+    announceKey = 'goal';
+  }
+  const guideKey = `${svg}|${main}|${sub}|${approach ? '1' : '0'}`;
+  if (guideKey !== lastGuideKey) {
+    lastGuideKey = guideKey;
+    if (!main) {
+      els.rideGuide.classList.add('hidden');
+      els.rideGuide.classList.remove('approach');
+    } else {
+      if (guideSvgKey !== svg) {
+        guideSvgKey = svg;
+        els.guideIcon.innerHTML = svg;
+      }
+      els.rideGuide.classList.remove('hidden');
+      els.rideGuide.classList.toggle('approach', approach);
+      els.guideMain.textContent = main;
+      els.guideSub.textContent = sub;
+      els.guideSub.classList.toggle('hidden', !sub);
+    }
+  }
+  // Announce only when the maneuver changes (not every distance tick). A zero-width
+  // suffix makes consecutive same-direction turns read as a new announcement.
+  if (announceKey !== lastAnnounceKey) {
+    lastAnnounceKey = announceKey;
+    if (!announce) {
+      els.guideAnnounce.textContent = '';
+    } else {
+      announceNonce = !announceNonce;
+      els.guideAnnounce.textContent = announce + (announceNonce ? '\u200b' : '');
+    }
+  }
+}
+
 function updateHudNow(): void {
   if (!engine || !route) return;
   els.hudSpeed.textContent = (engine.v * 3.6).toFixed(1);
@@ -819,6 +1021,7 @@ function updateHudNow(): void {
   const gradePct = engine.grade * 100;
   els.hudGrade.textContent = `${gradePct >= 0 ? '+' : ''}${gradePct.toFixed(1)}`;
   els.hudTime.textContent = fmtTime(engine.elapsed);
+  updateNavigationHud(engine.position());
   profileHandle?.update(engine.s);
 }
 
@@ -926,6 +1129,7 @@ function frame(now: number): void {
     }
     if (guard >= 8) acc = 0;
     updateCamera();
+    updateCompassNeedle(engine.position().heading);
     if (now - lastMiniAt > 80) {
       lastMiniAt = now;
       const pos = engine.position();

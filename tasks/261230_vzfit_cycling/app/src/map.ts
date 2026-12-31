@@ -12,6 +12,13 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAP } from './config';
 import type { LonLat, RouteData } from './route';
 import { SceneryController, type MapMode } from './scenery';
+import {
+  nearestAreaName,
+  nearestRoadName,
+  placesFromFeatures,
+  roadsFromFeatures,
+  type LocationInfo,
+} from './location';
 
 const ROUTE_SOURCE = 'planned-route';
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -51,6 +58,7 @@ export class MapView {
   private readonly container: HTMLElement;
   private mode: MapMode;
   private readonly scenery: SceneryController;
+  private locateWarned = false;
 
   constructor(container: HTMLElement, initialMode: MapMode = 'simple') {
     this.container = container;
@@ -172,6 +180,44 @@ export class MapView {
     this.mode = mode;
     this.container.classList.toggle('map-scenery', mode === 'scenery');
     if (this.styleReady) this.scenery.apply(mode);
+  }
+
+  /** Nearest named road / area from the currently loaded vector tiles (no extra network requests). */
+  locate(lon: number, lat: number): LocationInfo {
+    try {
+      const roads = roadsFromFeatures(
+        this.map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation_name' }),
+      );
+      const places = placesFromFeatures(
+        this.map.querySourceFeatures('openmaptiles', { sourceLayer: 'place' }),
+      );
+      return {
+        road: nearestRoadName(roads, lon, lat),
+        area: nearestAreaName(places, lon, lat),
+      };
+    } catch (e) {
+      this.warnLocateOnce(e);
+      return { road: null, area: null };
+    }
+  }
+
+  /** Nearest named road only (cheaper: skips the place layer, used for turn guidance). */
+  locateRoad(lon: number, lat: number): string | null {
+    try {
+      const roads = roadsFromFeatures(
+        this.map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation_name' }),
+      );
+      return nearestRoadName(roads, lon, lat);
+    } catch (e) {
+      this.warnLocateOnce(e);
+      return null;
+    }
+  }
+
+  private warnLocateOnce(e: unknown): void {
+    if (this.locateWarned) return;
+    this.locateWarned = true;
+    console.warn('[map] 読み込み済みタイルから地名を取得できません', e);
   }
 
   /** Scale (or hide, when 0) 3D building heights so foreground blocks occlude less. */
