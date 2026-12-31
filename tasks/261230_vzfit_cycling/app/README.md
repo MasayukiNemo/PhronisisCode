@@ -41,6 +41,7 @@ Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Blu
    - 走行ナビ: HUD 下部に方位（16方位＋角度＋赤が北のコンパス針。地図の回転に合わせて針が回る）と現在地（最寄りの道路名と「区 町丁目 付近」）を表示する。曲がり角はルート形状から抽出（40°以上、8m窓・近接マージ・始点25m/終点20mは除外）し、250m手前から画面上部中央に「150m先 左折」のように方向つきで表示。曲がった先の道路名が手前と違う名前で取れたときは「→ 〇〇線」も添える。20m手前は「まもなく」＋バナーを強調表示、通過したら次の曲がり角へ。残り120m以内は「まもなくゴール」。道路名・町名は読み込み済みの OpenMapTiles ベクタタイル（`transportation_name` / `place`）から取得するので追加通信なし（タイル未取得時は前回値、無ければ座標表示）
    - 走行画面はレースゲーム風の低い追従視点。既定は P1: pitch 88°、zoom 24.7、注視点は進行方向 13m 先、上パディング 250px、建物通常（P2: 85°/21.0/13m/130px、P3: 79°/20.4/13m/130px）。起動時は保存済み P1 を適用し、P1 行をハイライトする。自機マーカーは画面向きのミント色の矢印。高 zoom では注視点を自動的に手前へクランプし、自機が画面外へ出ないようにする。開発時は `window.__vz.cam` で pitch/zoom/lookAhead/topPad を調整できる
    - 勾配の体感: ±0.4%をデッドバンドにした飽和強度 s = sign(g) × tanh((|g|-0.004)/0.025) で複合キューを動かす（実測勾配は中央値1.2%・p90 3.8%）。登りは地平線を上げる（上余白 -s×160px）＋pitchを -s×4°（下限60°）＋zoom +s×0.12、下りは地平線を下げる（+s×160px）＋zoom -s×0.25＋HUD勾配の色（登り暖色/下り寒色）。下り速度線オーバーレイは描画負荷が致命的（速度線active時にrAFが2秒で4回まで低下）だったため撤去。下りは既定P1=88°でmaxPitch 89までの余白が1°しかないためpitchを使わない。τ=0.5秒で平滑化し、ライダー矢印は上余白変化を逆補正して画面上の位置を保つ
+   - 道路の太さ: 走行視点では幹線道路を太く描く。Libertyのline-width（zoom補間）のzoom18以上の停止点だけを拡大し、motorway/trunk/primaryは×1.7（line 30.6px・casing 37.4px）、secondary/tertiaryは×1.6（20.8px・27.2px）、link/motorway_linkは×1.4（16.1px・21px）。road/bridge/tunnelと各casingが対象で、住宅街路（minor 18px）・route線・landuseは変更しない（`src/roadwidth.ts`、`polishStyle`で適用）
    - 走行終了で設定画面へ戻ると pitch 0 / bearing 0 / padding 0 に戻す（fitBounds の構図が崩れない）
    - カメラは毎フレーム更新し、視点プリセット切替・スライダー変更・建物切替は τ=0.22秒で滑らかに補間。走行開始時は俯瞰寄り（pitch 40 / zoom 16）から街路視点へグライドして入る
 - 走行中の「視点」パネルに画質 高 / 標準 / 軽量 と フレームレート 60 / 30 / 20 / 15 / 10fps を追加（既定は軽量・30fps、localStorage `vzfit.mapQuality.v1` / `vzfit.rideFps.v1`）。画質は地図キャンバスの解像度上限（高=端末DPR（最大2）/ 標準=1.0 / 軽量=0.75）。HUDや文字はHTMLなので解像度を下げても鮮明なまま。選択したfpsではrAFを間引いてカメラ・HUDを更新し、MapLibreは同期描画（redraw）で同じフレームに描くため、フレーム間隔が安定する（描画がないフレームではrAFコールバックのみ）。CPU張り付き対策として、停車中など前フレームと投影が同一ならMapLibreのjumpTo・redrawを省略し、HUDは5Hz（200ms）で変化した文字だけ更新、プロファイルは位置s不変なら省略する。追加で、engine.positionのsキャッシュ（1フレーム内の複数呼び出しを1回の経路サンプリングに集約）、ゲームパッド取得の50msスロットル、updateRideのpaddingをjumpToへ同梱＋上余白1px整数化＋数値状態比較、地名キャッシュの再取得を250m移動または空結果の1秒再試行に制限＋`['has','name']`フィルタ、Mapコンストラクタでの初期pixelRatio直接指定・renderWorldCopies/validateStyle/refreshExpiredTiles無効化（期限切れタイルの自動再取得は走行中抑止）・transition 0ms、window.innerHeightのresizeキャッシュ、ライダーマーカーのwill-change:transformを実施
@@ -60,6 +61,7 @@ Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Blu
 | `src/guidance.ts` | 曲がり角ガイド（ルート形状から曲がり角抽出・次のガイド・16方位ラベル・距離表記） |
 | `src/location.ts` | 読み込み済みベクタタイルからの最寄り道路名・町名（区＋町丁目）算出・フィーチャ抽出 |
 | `src/quality.ts` | 画質設定（高/標準/軽量→pixelRatio上限）、フレームレート（60/30/20/15/10fps）、保存（`vzfit.mapQuality.v1` / `vzfit.rideFps.v1`）、走行中のレイヤーカリング判定（基本27層だけ残す） |
+| `src/roadwidth.ts` | 走行視点で幹線道路を太くするline-width式の拡大（motorway/trunk/primary・secondary/tertiary・link/rampのroad/bridge/tunnel/casing） |
 | `src/development.ts` | 「1漕ぎの進み（m/回転）」設定の読込・保存・正規化（`vzfit.development.v1`） |
 | `src/routing.ts` | BRouter 自転車ルート取得・直線フォールバック・シナリオ読込 |
 | `src/route.ts` | 距離・標高・方位・勾配の幾何計算 |
@@ -112,7 +114,7 @@ Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Blu
 - CAD70 の Web Bluetooth 実機確認は未実施（接続 UI・再接続ロジックは模擬デバイス＋自動テストで検証済み）
 - 非表示タブ（最小化）では rAF が止まり走行が進まない（Screen Wake Lock は実装済みだが、これは画面表示中の消灯防止のみでバックグラウンドのタイマー制限は解除しない）
 - GitHub Pages への実配信は未確認（`npm run build` と `npm run preview` で base './'・シナリオ・worker の動作は確認済み）
-- 自動テストは純粋ロジック・BLE状態機械・シナリオ定義・キャッシュ計算・地図表示モード／情景定義（SceneryControllerの適用・復元含む）・曲がり角ガイド・最寄り道路名/町名・画質設定/フレームレート（60/30/20/15/10fps）/レイヤーカリング判定・行って戻るループ除去・OSRMフォールバック・1漕ぎの進み設定・勾配の体感（デッドバンド・飽和強度・地平線オフセット・pitch・zoom）・エンジン位置キャッシュ・ゲームパッド50msポーリング・停止時の回転イベント基準タイムアウトの141件。main.ts の DOM 配線とミニ地図はブラウザでの模擬検証のみ
+- 自動テストは純粋ロジック・BLE状態機械・シナリオ定義・キャッシュ計算・地図表示モード／情景定義（SceneryControllerの適用・復元含む）・曲がり角ガイド・最寄り道路名/町名・画質設定/フレームレート（60/30/20/15/10fps）/レイヤーカリング判定・行って戻るループ除去・OSRMフォールバック・1漕ぎの進み設定・勾配の体感（デッドバンド・飽和強度・地平線オフセット・pitch・zoom）・エンジン位置キャッシュ・ゲームパッド50msポーリング・停止時の回転イベント基準タイムアウト・幹線道路幅の拡大の145件（17ファイル）。main.ts の DOM 配線とミニ地図はブラウザでの模擬検証のみ
 - 名古屋キャッシュは中心部の z9〜14 タイルのみ先読み。中心部外や未取得のグリフ・スプライトは、その場所を表示したときに Service Worker が随時キャッシュする
 - 走行結果の保存なし（リザルト表示のみ）
 - 住所検索・往復周回・変速・心拍・推定カロリーは非スコープ

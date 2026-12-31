@@ -13,6 +13,7 @@ import { MAP } from './config';
 import { haversine, type LonLat, type RouteData } from './route';
 import { SceneryController, type MapMode } from './scenery';
 import { isRideCulledLayer } from './quality';
+import { majorRoadWidthFactor, scaleRoadWidthExpression } from './roadwidth';
 import {
   nearestAreaName,
   nearestRoadName,
@@ -212,6 +213,19 @@ export class MapView {
       if (layer.type === 'fill-extrusion') {
         this.extrusionLayerIds.push(layer.id);
         this.map.setPaintProperty(layer.id, 'fill-extrusion-opacity', 1);
+      }
+      // Make arterial roads clearly wider than residential streets at ride zoom.
+      if (layer.type === 'line') {
+        const factor = majorRoadWidthFactor(layer.id);
+        if (factor !== null) {
+          const width = this.map.getPaintProperty(layer.id, 'line-width');
+          const scaled = scaleRoadWidthExpression(width, factor);
+          if (scaled !== undefined) {
+            // MapLibre accepts the interpolate expression array at runtime; its TS overload
+            // for a literal property name expects the narrower property value type.
+            this.map.setPaintProperty(layer.id, 'line-width', scaled as unknown as number);
+          }
+        }
       }
     }
   }

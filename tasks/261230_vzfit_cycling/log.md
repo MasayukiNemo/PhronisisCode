@@ -61,6 +61,8 @@
 
 | 2026-12-31 | 根本さん実機報告「CAD70の電池を買って試したが、ペダルを回すのをやめても速度が落ちない。オートバイみたい」: 原因は(1)CSC通知が同じクランク回転数のまま届き続けるとonValueがlastNotifyを更新するため、CadenceCalculatorがnullを返してもlastRpmが残り続ける（2）停止判定2.5秒＋ケイデンス下降τ0.8秒＋惰性τ2.5秒で減速開始が遅い。修正: BleCadenceSensorにlastMoveAt/lastMoveIntervalMs/lastCrankRevを追加し、鮮度は「クランク回転数が変化した時刻」基準に。通知が続いても回転数が変わらなければ直近回転間隔×2.2（1.0〜2.5秒）で0rpm、無通知2.5秒でも0rpm。config: cadenceDropTauSec=0.35、tauCoastSec=2.5→1.2。engine.updateはケイデンス下降時のみτ0.35sを使用 | typecheck・テスト141件（16ファイル）・build PASS、コードヘルス5/5 PASS。ble.test: 60rpmで回転間隔1秒→2.1秒後は60、2.3秒後は0。同じ回転数の通知を5回受け続けても0になり、再び回転すると復帰。engine.test: 90rpmから停止して3秒でケイデンス<1・速度<開始の30%。README/brief/plan更新（2.5秒無通知、回転イベント基準タイムアウト、下降τ0.35、惰性τ1.2） |
 
+| 2026-12-31 | 根本さん「幹線道路をふとく描画できないのかしら」: Libertyのline-widthはzoom20で頭打ちになり、ride視点（zoom24.7）ではminor 18pxとtrunk/primary 18pxが同じ太さだった。src/roadwidth.tsを追加し、line-width（zoom補間）のzoom>=18の停止点だけを拡大: motorway/trunk/primary×1.7（line 30.6px・casing 37.4px）、secondary/tertiary×1.6（20.8px・27.2px）、link/motorway_link×1.4（16.1px・21px）。road/bridge/tunnelとcasingが対象、minor・route・landuseは不変。map.ts polishStyleでスタイル読込後に適用 | typecheck・テスト145件（17ファイル、roadwidth.test 4件追加）・build PASS、コードヘルス5/5 PASS。dev実測: rideでroad_trunk_primary=30.6・casing=37.4、secondary=20.8、link=16.1、minor=18（不変）、route-line=4.5（不変）、新規コンソールエラー0 |
+
 ### 招集記録
 
 - Hermes: 未知の外部 API（Web Bluetooth、公開ルーティング、地図タイル、ストリートビュー）の事実確認が必要
@@ -77,6 +79,7 @@
 - 2026-12-31 CPU張り付き対策・低fps選択: 既存ループのpacing拡張・同一状態skip・DOM書き込み削減のみで、外部API/新規ライブラリなし。6神・Metisは不招集（性能修正で実測検証可能）、Hayato最終ゲートで確認
 - 2026-12-31 軽量化探索（神々）: Artemis（検証計画）・Gaia（設計案）・Hermes（MapLibre 6.23.1仕様・LOD/pixelRatio/overzoom調査）・Daedalus（コードホットパス・実装案）を招集。Kaiが4神の出力を統合し、Athenaは不招集（統合経路が単一・Kaiが直接統合）。Metis実装レビュー・Hayato最終ゲートを実施
 - 2026-12-31 CAD70停止時減速の修正12: 小規模なバグ修正（既存BLE/エンジンの状態判定と定数）で、実機報告とfake CSC通知テストで原因・修正が明確なため6神・Metisは不招集、Hayato最終ゲートで確認
+- 2026-12-31 幹線道路の線幅拡大（追加13）: 線幅式の純粋変換のみの小規模変更で、既存線幅の数値と対象レイヤは実データ確認済みのため6神・Metisは不招集、Hayato最終ゲートで確認
 
 ### 技術疎通メモ（Hermes）
 
@@ -86,7 +89,7 @@
 
 ## 自己検証（80%とは brief.md 成功基準の必須項目に対するテスト/手動確認の通過率）
 
-- 必須項目数: 6 / 通過数: 5 / 通過率: 83%（未確認は必須1の CAD70 実機のみ）。追加要望「シンプル／情景の切替」「走行ガイド（現在地・方位・交差点）」「走行画面の軽量化」「フレームレート安定化（30fps）」「タッチして戻るループ除去」「シナリオ再生成」「OSRMフォールバック」「1漕ぎの進み設定」「勾配の体感（地平線表現を複合キューに拡張）」「CPU張り付き対策（60/30/20/15/10fps・同一フレームredraw省略・HUD5Hz）」「追加軽量化（神々探索: positionキャッシュ・gamepad50ms・padding jumpTo同梱・Map設定・地名キャッシュ制限）」「CAD70停止時の速度低下（回転イベント基準タイムアウト・下降τ0.35・惰性τ1.2）」は確認済み → 全18項目中17通過（94%）
+- 必須項目数: 6 / 通過数: 5 / 通過率: 83%（未確認は必須1の CAD70 実機のみ）。追加要望「シンプル／情景の切替」「走行ガイド（現在地・方位・交差点）」「走行画面の軽量化」「フレームレート安定化（30fps）」「タッチして戻るループ除去」「シナリオ再生成」「OSRMフォールバック」「1漕ぎの進み設定」「勾配の体感（地平線表現を複合キューに拡張）」「CPU張り付き対策（60/30/20/15/10fps・同一フレームredraw省略・HUD5Hz）」「追加軽量化（神々探索: positionキャッシュ・gamepad50ms・padding jumpTo同梱・Map設定・地名キャッシュ制限）」「CAD70停止時の速度低下（回転イベント基準タイムアウト・下降τ0.35・惰性τ1.2）」「幹線道路の線幅拡大」は確認済み → 全19項目中18通過（95%）
 - 検証方法:
   - 成功基準1（CAD70 BLE ±5rpm・2.5秒0rpm・再接続・逆回転記録）: 未確認。接続UI・CSCパーサ・ユニットテスト（csc.test.ts・ble.test.ts）は実装済み。実機確認待ち
   - 成功基準2（始点終点→ルート10秒以内・フォールバック）: BRouter 生成・描画・20秒タイムアウト→直線フォールバックをブラウザ確認済み。シナリオ36本は焼き込み読込
@@ -105,7 +108,8 @@
   - 追加要件10（CPU張り付き対策・低fps選択）: quality.test の ride frame rate を60/30/20/15/10の5値対応に更新（各fpsの保存・読込、45/120拒否、既定30、storage例外）。ブラウザdev実測（情景・軽量・5km#1）: 視点パネルのfpsボタン5個がactive/aria-pressedを同期し、10fpsクリックでlocalStorage `vzfit.rideFps.v1`='10'を確認。停車中1.6秒のmap.redraw呼び出し0回（HUD時間は進行）、走行中2秒のredrawは30fps設定42回→10fps設定18回、10fpsでも速度43.6km/h・勾配-4.5%で走行継続、新規コンソールエラー0
   - 追加要件11（神々探索の追加軽量化）: engine.test に positionのsキャッシュ（同sで同一参照・更新後とreset後に再計算）、sensors.test に getGamepads 50msポーリング（同タイミング3回で1回、60ms後2回目）を追加し139件。ブラウザdev実測（情景・軽量・30fps・5km#1）: 停車中1.5秒のredraw 0回、走行中redraw 6.9ms中央値/p95 15.8ms、地名（関田名古屋線/瑞穂区 下山町二丁目 付近）取得、simple/scenery切替（背景色・sky復元）、HUD/速度/勾配追従、新規コンソールエラー0。CPUプロファイル: 変更前12秒（GC 550ms、getGamepads 113ms、updateCamera 128ms）→変更後8.6秒（idle 3.06s、program 0.91s、GC 0.43s、getGamepads/updateCameraは上位30から消失。時間長が異なるため秒あたりGCは45.8→50.0msで有意差なし、参考値）。不採用: 建物OFF/高さフィルタ（redraw時間に明確な差なし）、LOD(19→17タイル)、情景sky/fog撤去、建物スケール補間撤去、ソースmaxzoom13、minimap Canvas2D化、解像度0.5追加
   - 修正12（CAD70実機報告: 停止しても速度が落ちない）: ble.test のタイムアウトテストを回転イベント基準（回転間隔1秒→2.1秒で60rpm維持、2.3秒で0）に更新し、同回転数の通知を5回受け続けても0rpm・再回転で復帰するテストを追加。engine.test に90rpmから3秒停止でケイデンス<1・速度<開始の30%を追加（141件）。ブラウザ確認はプレビュー再読込後に実機CAD70で根本さん確認待ち（ロジックはfake CSC通知とfake timerで検証）
-  - 自動テスト: 141件 PASS（16ファイル）、typecheck PASS、build PASS、code_health_check 5/5 PASS
+  - 追加要件13（幹線道路の線幅拡大）: roadwidth.test 4件（対象レイヤ判定: road/bridge/tunnelのmotorway/trunk/primary/trunk_primary_casing・secondary/tertiary・link/motorway_linkとcasing、minor/service/path/route/buildingは対象外、line-width式のzoom>=18停止点のみ×1.7、非対応式・不正係数はundefined）。dev実測: rideでroad_trunk_primaryの最終停止点30.6・casing37.4、road_secondary_tertiary20.8、road_link16.1、road_minor18不変、route-line4.5不変、新規コンソールエラー0。145件（17ファイル）
+  - 自動テスト: 145件 PASS（17ファイル）、typecheck PASS、build PASS、code_health_check 5/5 PASS
   - 未完: CAD70 実機での通し検証（T1/T7、停止時減速の実機再確認を含む）
 
 ## Hayatoゲート結果（4点バイナリ判定）
@@ -132,6 +136,8 @@
 - 2026-12-31 神々探索の追加軽量化の最終ゲート: PASS（BLOCK/WARNなし）。1.仕様逸脱=PASS（追加11の6項目がコード/README/brief/plan/logで一致、139件・typecheck再実行PASS）。2.致命傷=PASS（jumpTo paddingの内部挙動・hasRideStateリセット・数値比較9項目・positionキャッシュ・gamepad初期-Infinityと押下エッジ・Mapオプション副作用を確認）。3.手続き=PASS（Artemis/Gaia/Hermes/Daedalus招集、Athena不招集理由、Kai統合、MetisレビューP0/P1なし・P2反映、自己検証17項目16通過94%）。4.軌跡=PASS（軽微任意: CPUプロファイルは時間長が異なるため秒あたりGC45.8→50.0msで有意差なしと注記）
 
 - 2026-12-31 CAD70停止時減速（修正12）の最終ゲート: PASS（BLOCK/WARNなし）。1.仕様逸脱=PASS（回転イベント基準の鮮度・間隔×2.2を1.0〜2.5sにクランプ・無通知2.5s維持・cadenceDropTauSec0.35・tauCoastSec1.2・attach/onDisconnected/disconnectのresetを確認、141件・typecheck再実行PASS）。2.致命傷=PASS（初回/長時間ギャップ後、同一回転数周期通知、16bitラップ、逆回転、通知途絶、切断時reset、engine下降τ0.35/上昇τ0.8/惰性1.2・3秒停止テスト成立を確認）。3.手続き=PASS（招集記録・自己検証141件・18項目中17通過94%・実機再確認待ち明記）。4.軌跡=PASS（原因と対策・数値の整合）。既知の限界: 回転間隔2.5秒超（目安24rpm未満）は2.5秒タイムアウトで0（仕様と整合）
+
+- 2026-12-31 幹線道路線幅拡大（追加13）の最終ゲート: PASS（BLOCK/WARNなし）。1.仕様逸脱=PASS（zoom>=18停止点のみ×1.7/1.6/1.4、road/bridge/tunnel+casing、minor/route不変、polishStyle適用がコード/README/brief/plan/logで一致、145件/17ファイル・typecheck再実行PASS、数値30.6/37.4/20.8/27.2/16.1/21が式と整合）。2.致命傷=PASS（対象ID・本体とcasingの比率維持・zoom<18非変更・元式不変・非対応入力は未適用・polishStyle内の他処理と非干渉・scenery.tsはline-width非接触・dev反映確認）。3.手続き=PASS（招集記録・自己検証145件・19項目18通過95%・ファイル整合）。4.軌跡=PASS（実測値と不採用理由の記載整合）。補足: ミニ地図は別Mapインスタンスで対象外
 
 ## エスカレーション
 
