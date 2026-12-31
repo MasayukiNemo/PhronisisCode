@@ -43,6 +43,7 @@ hooks/                              # pre-commit/pre-push + python_run.sh/utf8_c
 | 2026-12-31 | VZfitアプリ全体の6神コードレビュー | Gaia/Hermes/Daedalus/Metis/Artemis/Athenaを別観点で読み取り専用招集し、Kaiが裏取り・統合。`tasks/261231_vzfit_review/review.md` にP0なし・P1 10件・P2 37件と推奨修正順序/テスト計画を記録。主なP1: スタイル読込前enterRideクラッシュ、ブリッジsensor:falseでデモ入力不能、推定モデル/ミニ地図の重なり・復帰漏れ、狭幅レイアウト、↑キーが入力を奪う、Wake Lock再取得漏れ、MAC_SETUPのNode要件不一致、ルーティング全体予算なし、シナリオ再生成ツールのroundTrip欠落/JSONテスト未常設、重要パスの自動テスト不在。ベースライン179件/20ファイルPASS、Hayato WARN（文言のみ）→修正済み。task: tasks/261231_vzfit_review。詳細 `knowledge/session_log/20261231_vzfit_review.md` |
 | 2026-12-31 | VZfitレビュー指摘の順次修正（P1全件＋高優先P2） | 6神レビューのP1全10件を解消: 地図未読込enterRide/clearRoute、ブリッジsensor:false待機時のデモ入力と表示、btnInfo/ミニ地図復帰・重なり、狭幅レイアウト実測、↑キーの入力フォーカス時無視、Wake Lock release再取得、Node engines、ルーティング全体9.5秒予算と部分標高、シナリオ実JSON54本検証/rebuild roundTrip、MapView/WakeLock/BLE/sensors/routing回帰テスト。P2もminimap/history/route検証、ループ除去グリッド化、SW v2/mapcache timeout/maplibre固定、ブリッジwheelフラグ/10秒再探索、a11y/文言/ドキュメント同期を実施。テスト199件/22ファイル・typecheck/build/health 5/5 PASS、previewブラウザで狭幅重なりゼロ・btnInfo復帰・ブリッジ待機デモを実測。Hayato WARN（review表記/brief追記のみ）→反映済み。残: P2-1〜10設計整理、P2-16/21一部、P2-22、P2-26ルーターURL。task: tasks/261231_vzfit_fixes。詳細 `knowledge/session_log/20261231_vzfit_fixes.md` |
 | 2026-12-31 | VZfitフリー走行モード（おまかせ自動走行＋Pad任意操作） | 既存OpenFreeMap読み込み済み主要道路（primary/secondary/tertiary/trunk、access/bicycle/ramp/ポリゴン除外、oneway/立体交差対応）からローカル道路グラフを作り、外部ルーティングAPIなし・平坦固定でRouteDataをin-place延伸（openEnded）。デモ時は自動巡航70rpm既定＋自動操舵、A/↑手動優先、Y/C巡航、Bブレーキ、CAD70時は実測のみ。主要交差点（前進2本以上）手前150mで左/右/おまかせ案内、左スティック/十字/←→で選択し未走行尾のみ再計画（15mロック・デッドゾーン/エッジ）。未読込タイルは待機（2.5秒後は通信確認表示）しタイル追加で自動再開、読込済み途絶は上限付き折り返し/待機。一時停止メニュー、フリー用リザルト「おつかれさま」、再開/設定復帰（固定プレビュー復元）、履歴/クイック保存非対象。Gaia/Hermes/Daedalus/Metis/Artemis検討＋Yuna照合、Hayato WARN→必須修正→文書修正で確定。テスト216件/23ファイル・typecheck/build/health 5/5 PASS、previewブラウザで無操作走行・分岐選択・0.79km延伸・一時停止/再開/終了・固定ルート復帰を実測。task: tasks/261231_vzfit_free_ride。詳細 `knowledge/session_log/20261231_vzfit_free_ride.md` |
+| 2027-01-01 | VZfitフリー走行の追補修正（タイル境界停止・オートクルーズ既定OFF） | 根本さん実機指摘2件を修正。タイル境界停止は `querySourceFeatures` のビューポート依存＋フロンティア停車によるデッドロックが原因で、周辺z14 3×3を直接fetchし `@mapbox/vector-tile`+`pbf` でデコードする `src/road_tiles.ts` と `prefetchMainRoadTilesAround` を追加（失敗タイルはキャッシュ削除で再試行）。オートクルーズは既定OFF（`autoCruiseDefault=false`）にし、既定は手動ペダル（↑/A）、Y/Cで任意ON。テスト219件/23ファイル・typecheck/build/health 5/5 PASS、previewブラウザで既定停止→↑加速→C巡航ON、dev=15で1.53km走行しタイル境界越え・新規エラー0を実測。Hayato追補WARN→必須1点（空キャッシュ恒久化）修正→再ゲートPASS。task: tasks/261231_vzfit_free_ride、tasks/261230_vzfit_cycling。詳細 `knowledge/session_log/20270101_vzfit_free_ride_fix.md` |
 
 ## 残課題
 
@@ -50,6 +51,7 @@ hooks/                              # pre-commit/pre-push + python_run.sh/utf8_c
 - Orca導線: 実運用の摩擦（opencode readiness timeout・自動更新での中断）。テストはfreeモデルを既定にする（Core側の規律）
 - リッチWeb UI版の実機確認（リッチな見た目・マウス完走）は根本さん側
 - VZfit（tasks/261230_vzfit_cycling）: CAD70実機でのローカルブリッジ接続・停止時減速の再確認、上り坂速度の体感確認、Mac実機での実行/Bluetooth確認が残り
+- VZfitフリー走行: 実機ゲームパッド各機種/OS・実機CAD70併用・実時間10分超のメモリ/描画・オフライン未キャッシュ地域・別地域の道路密度・GitHub Pages実配信は未確認。失敗タイル再取得のバックオフ（現状1秒ごと最大9本）と `roadTileCache` の長時間保持上限は次タスクで検討
 
 ## 運用メモ
 
