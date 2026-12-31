@@ -8,6 +8,7 @@ import {
   saveDevelopment,
 } from './development';
 import { RideEngine } from './engine';
+import { HORIZON_GRADE, horizonOffsetForGrade } from './model';
 import {
   entryToRoute,
   historyDistanceM,
@@ -437,6 +438,8 @@ function readCamInputs(): void {
 let mapMode: MapMode = loadMapMode();
 let mapQuality: MapQuality = loadMapQuality();
 let developmentM: number = loadDevelopment();
+/** Smoothed camera top-padding offset that moves the horizon up/down with the grade. */
+let horizonShiftPx = 0;
 let rideFps: RideFps = loadRideFps();
 /** Timestamp of the last ride render; used to pace frames at rideFps (default 30fps). */
 let lastRideRenderAt = 0;
@@ -909,6 +912,7 @@ function startRide(): void {
   profileHandle = createProfile(els.profile, route);
   profileHandle.update(0);
   resetRideGuidance(route);
+  horizonShiftPx = 0;
   acc = 0;
   lastFrameAt = performance.now();
   lastHudAt = 0;
@@ -941,7 +945,12 @@ function updateCamera(): void {
   const maxLookAhead = Math.max(0.2, window.innerHeight * LOOKAHEAD_SCREEN_FRACTION * metersPerPx);
   const effectiveLook = Math.min(camNow.lookAhead, maxLookAhead);
   const look = sampleAt(route, Math.min(route.total, engine.s + effectiveLook));
-  mapView.updateRide(pos, pos.heading, look, camNow.pitch, camNow.zoom, camNow.topPad);
+  const basePad = camNow.topPad;
+  const topPad = Math.max(0, Math.min(740, basePad + horizonShiftPx));
+  // Padding shifts map content (and the rider) by shift/2; counter-shift the rider icon so
+  // only the horizon/scene moves vertically with the slope.
+  const appliedShift = topPad - basePad;
+  mapView.updateRide(pos, pos.heading, look, camNow.pitch, camNow.zoom, topPad, -appliedShift / 2);
 }
 
 const GUIDE_ICON_LEFT =
@@ -1220,6 +1229,8 @@ function frame(now: number): void {
     // and roughly halves CPU/GPU load, avoiding 60/30/45fps oscillation.
     const minGap = 1000 / rideFps - 6;
     if (lastRideRenderAt === 0 || now - lastRideRenderAt >= minGap) {
+      const renderDt =
+        lastRideRenderAt === 0 ? 1000 / rideFps : Math.min(200, now - lastRideRenderAt);
       lastRideRenderAt = now;
       let guard = 0;
       while (acc >= MODEL.stepSec && guard < 8) {
@@ -1228,6 +1239,10 @@ function frame(now: number): void {
         guard++;
       }
       if (guard >= 8) acc = 0;
+      // Simple slope cue: uphill raises the horizon a little, downhill lowers it.
+      const targetShift = horizonOffsetForGrade(engine.grade);
+      const kHorizon = 1 - Math.exp(-(renderDt / 1000) / HORIZON_GRADE.tauSec);
+      horizonShiftPx += (targetShift - horizonShiftPx) * kHorizon;
       updateCamera();
       updateCompassNeedle(engine.position().heading);
       if (now - lastMiniAt > 500) {

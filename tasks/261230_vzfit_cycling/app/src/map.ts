@@ -50,6 +50,8 @@ export class MapView {
   private startMarker: Marker | null = null;
   private endMarker: Marker | null = null;
   private riderMarker: Marker | null = null;
+  private riderSvg: SVGElement | null = null;
+  private lastRiderOffsetPx: number | null = null;
   private styleReady = false;
   private pendingRoute: RouteData | null = null;
   private clickHandler: ((p: LonLat) => void) | null = null;
@@ -402,6 +404,8 @@ export class MapView {
       })
         .setLngLat([route.points[0].lon, route.points[0].lat])
         .addTo(this.map);
+      this.riderSvg = el.querySelector('svg');
+      this.lastRiderOffsetPx = null;
     }
   }
 
@@ -412,8 +416,15 @@ export class MapView {
     pitch: number,
     zoom: number,
     topPaddingPx: number,
+    /** Vertical pixel offset applied to the rider icon so it stays put while the horizon moves. */
+    riderOffsetPx = 0,
   ): void {
     this.riderMarker?.setLngLat([rider.lon, rider.lat]);
+    if (this.riderSvg && riderOffsetPx !== this.lastRiderOffsetPx) {
+      this.lastRiderOffsetPx = riderOffsetPx;
+      this.riderSvg.style.transform =
+        Math.abs(riderOffsetPx) < 0.05 ? '' : `translateY(${riderOffsetPx.toFixed(1)}px)`;
+    }
     const top = Math.max(0, topPaddingPx);
     if (top !== this.lastPaddingTop) {
       this.lastPaddingTop = top;
@@ -435,6 +446,8 @@ export class MapView {
     this.setRideLayerCulling(false);
     this.riderMarker?.remove();
     this.riderMarker = null;
+    this.riderSvg = null;
+    this.lastRiderOffsetPx = null;
     this.resetToOverview();
     this.map.getCanvas().style.cursor = 'crosshair';
     this.setInteractive(true);

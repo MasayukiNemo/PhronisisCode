@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MODEL } from './config';
-import { advanceSpeed, equilibriumSpeed, equilibriumSpeedWithDevelopment, powerFromCadence } from './model';
+import { advanceSpeed, equilibriumSpeed, equilibriumSpeedWithDevelopment, horizonOffsetForGrade, powerFromCadence } from './model';
 
 describe('speed model', () => {
   it('power scales with cadence and is capped', () => {
@@ -69,5 +69,15 @@ describe('speed model', () => {
     expect(up).toBeLessThan(flat * 0.8);
     expect(down).toBeGreaterThan(flat);
     expect(equilibriumSpeedWithDevelopment(240, 0, 15)).toBeLessThanOrEqual(MODEL.maxEqSpeedMps);
+  });
+
+  it('maps grade to a horizon offset: uphill raises, downhill lowers, clamped', () => {
+    expect(horizonOffsetForGrade(0)).toBe(0);
+    expect(horizonOffsetForGrade(0.06)).toBeCloseTo(-80, 5);
+    expect(horizonOffsetForGrade(-0.06)).toBeCloseTo(80, 5);
+    expect(horizonOffsetForGrade(0.5)).toBeCloseTo(-160, 5);
+    expect(horizonOffsetForGrade(-0.5)).toBeCloseTo(160, 5);
+    expect(horizonOffsetForGrade(Number.NaN)).toBe(0);
+    expect(horizonOffsetForGrade(0.06, 80, 0.12)).toBeCloseTo(-40, 5);
   });
 });
