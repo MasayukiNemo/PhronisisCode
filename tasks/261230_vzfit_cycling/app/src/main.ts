@@ -1733,7 +1733,10 @@ function toggleFreeCruise(): void {
 function handleFreeBranch(direction: 'left' | 'right' | 'auto'): void {
   if (!freeMode || freePaused || !freeRider || !engine) return;
   const branch = freeRider.nextBranch(engine.s);
-  if (!branch || branch.distanceM > FREE_RIDE.branchPromptM) return;
+  if (!branch) {
+    setFreeHint('今のルートに選べる分岐はありません', 1600);
+    return;
+  }
   const result = freeRider.chooseBranch(engine.s, direction);
   if (!result.ok) {
     if (result.reason === 'locked') {
@@ -1743,13 +1746,24 @@ function handleFreeBranch(direction: 'left' | 'right' | 'auto'): void {
         direction === 'left' ? '左に大きな道はありません' : '右に大きな道はありません',
         1800,
       );
+    } else {
+      setFreeHint('分岐を変更できませんでした', 1600);
     }
     return;
   }
+  const label = direction === 'left' ? '左折' : direction === 'right' ? '右折' : 'おまかせ';
   if (result.changed) {
     refreshFreeRouteViews(true);
     lastGuideKey = '';
     updateHudNow();
+    setFreeHint(
+      direction === 'auto'
+        ? 'おまかせに戻しました'
+        : `${label}を選択しました（次の交差点）｜変更は ← →`,
+      2200,
+    );
+  } else {
+    setFreeHint(direction === 'auto' ? 'すでにおまかせです' : `すでに${label}を選択中です`, 1600);
   }
 }
 
@@ -1948,11 +1962,11 @@ function updateNavigationHud(pos: RoutePoint): void {
     const dir = freeBranch.chosenDirection;
     const dirLabel = dir === 'left' ? '左へ' : dir === 'right' ? '右へ' : '直進';
     const distLabel = formatCueDistance(freeBranch.distanceM);
-    main = `${distLabel} ${dirLabel}`;
-    sub =
-      freeBranch.preference === 'auto'
-        ? `おまかせ（${freeBranchAutoLabel(freeBranch)}）｜← → / スティックで変更`
-        : '選択中｜↓ / X でおまかせ';
+    const selected = freeBranch.preference !== 'auto';
+    main = `${distLabel} ${dirLabel}${selected ? '（選択中）' : ''}`;
+    sub = selected
+      ? '選択中｜← → で変更 / ↓・X でおまかせ'
+      : `おまかせ（${freeBranchAutoLabel(freeBranch)}）｜← → / スティックで変更`;
     svg =
       dir === 'left'
         ? GUIDE_ICON_LEFT
@@ -1997,6 +2011,10 @@ function updateNavigationHud(pos: RoutePoint): void {
     announce = 'まもなくゴール';
     announceKey = 'goal';
   }
+  els.rideGuide.classList.toggle(
+    'branch-selected',
+    freeMode && branchActive && freeBranch !== null && freeBranch.preference !== 'auto',
+  );
   const guideKey = `${svg}|${main}|${sub}|${approach ? '1' : '0'}`;
   if (guideKey !== lastGuideKey) {
     lastGuideKey = guideKey;

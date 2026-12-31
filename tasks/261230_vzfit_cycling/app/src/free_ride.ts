@@ -559,7 +559,10 @@ export class FreeRider {
   private readonly traversedSegments = new Set<string>();
   /** Explicit tile fetches already merged into the graph (avoids re-processing 9 tiles/sec). */
   private readonly processedTileKeys = new Set<string>();
+  /** Turnaround count per dead-end node; survives segment exploration resets. */
+  private readonly uturnCountByNode = new Map<number, number>();
   private uturnStreak = 0;
+  private uturnBlocked = false;
 
   constructor(
     private readonly startPoint: LonLat,
@@ -597,7 +600,13 @@ export class FreeRider {
     }
     const added = this.graph.addFeatures(fresh);
     for (const key of newTileKeys) this.processedTileKeys.add(key);
-    if (added > 0) this.uturnStreak = 0;
+    // Only resume a parked uturn-limit once new roads arrive; do not reset the cap while
+    // the rider is actively bouncing between dead ends.
+    if (added > 0 && this.uturnBlocked) {
+      this.uturnStreak = 0;
+      this.uturnCountByNode.clear();
+      this.uturnBlocked = false;
+    }
     return added;
   }
 
@@ -653,6 +662,8 @@ export class FreeRider {
       };
     });
     this.uturnStreak = 0;
+    this.uturnCountByNode.clear();
+    this.uturnBlocked = false;
     return true;
   }
 
@@ -717,10 +728,12 @@ export class FreeRider {
           status = 'no-road';
           break;
         }
-        if (this.uturnStreak >= FREE_RIDE.uturnCap) {
+        const nodeUturns = this.uturnCountByNode.get(current) ?? 0;
+        if (this.uturnStreak >= FREE_RIDE.uturnCap || nodeUturns >= FREE_RIDE.uturnNodeCap) {
           status = 'uturn-limit';
           break;
         }
+        this.uturnCountByNode.set(current, nodeUturns + 1);
         uturn = true;
       }
       if (uturn) usedUturn = true;
@@ -733,6 +746,7 @@ export class FreeRider {
       edgesAdded++;
     }
     if (usedUturn && edgesAdded > 0 && status === 'ok') status = 'dead-end-uturn';
+    this.uturnBlocked = status === 'uturn-limit';
     return { extended: edgesAdded > 0, edgesAdded, status, usedUturn };
   }
 
@@ -799,6 +813,8 @@ export class FreeRider {
       this.traversedSegments.add(segmentKey(planned.fromNode, planned.toNode));
     }
     this.uturnStreak = 0;
+    this.uturnCountByNode.clear();
+    this.uturnBlocked = false;
     this.extendIfNeeded(currentS, FREE_RIDE.planAheadM);
     return { ok: true, changed: true };
   }
@@ -860,6 +876,10 @@ export function freeHintText(input: FreeHintInput): string {
     if (branch.right) opts.push('→ 右');
     const optText = opts.length > 0 ? `｜${opts.join(' / ')}` : '';
     return `${dist} 分岐: おまかせ（${freeBranchAutoLabel(branch)}）${optText}`;
+  }
+  if (branch && branch.preference !== 'auto') {
+    const label = branch.preference === 'left' ? '左' : '右';
+    return `次の分岐は${label}を選択中（あと${Math.max(10, Math.round(branch.distanceM / 10) * 10)}m）`;
   }
   if (input.waitVisible && input.waitHint) return input.waitHint;
   if (input.sensorConnected) {

@@ -105,7 +105,10 @@ export const FREE_RIDE = {
   exactSnapM: 0.5,
   frontierMarginM: 120,
   frontierWaitMs: 2500,
-  uturnCap: 3,
+  /** Consecutive unproductive U-turns allowed before parking (one turnaround attempt). */
+  uturnCap: 1,
+  /** Hard cap on turnarounds at the same dead-end node, even across long detours. */
+  uturnNodeCap: 2,
   maxEdgesPerExtend: 1200,
   classWeights: { primary: 4, secondary: 3, tertiary: 2, trunk: 3.5 } as Record<string, number>,
   straightWeight: 1.5,

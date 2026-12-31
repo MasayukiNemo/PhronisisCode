@@ -527,6 +527,33 @@ describe('Free ride hint formatting', () => {
     expect(auto).toContain('おまかせ（右へ）');
     expect(auto).toContain('← 左 / → 右');
   });
+
+  it('keeps a selected future branch visible before the 150m prompt window', () => {
+    const text = freeHintText({
+      ...base,
+      branch: {
+        distanceM: 320,
+        preference: 'right',
+        auto: { direction: 'straight' },
+        left: {},
+        right: {},
+      } as never,
+    });
+    expect(text).toBe('次の分岐は右を選択中（あと320m）');
+    // An automatic preference far away shows normal operation hints instead.
+    expect(
+      freeHintText({
+        ...base,
+        branch: {
+          distanceM: 320,
+          preference: 'auto',
+          auto: { direction: 'straight' },
+          left: {},
+          right: {},
+        } as never,
+      }),
+    ).toContain('↑ でペダル');
+  });
 });
 
 describe('Free ride cadence and pad controls', () => {
