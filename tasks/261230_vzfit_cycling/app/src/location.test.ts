@@ -140,6 +140,8 @@ describe('feature extraction', () => {
     expect(roads.map((r) => r.name)).toEqual(['関田名古屋線', '山手グリーンロード']);
     expect(roads[0].clazz).toBe('primary');
     expect(roads[1].lines).toHaveLength(2);
+    expect(roads[0].bbox).toBeDefined();
+    expect(nearestRoadName(roads, LON, LAT)).toBe('関田名古屋線');
   });
 
   it('reads named Point places and ignores lines / missing names / invalid coords', () => {

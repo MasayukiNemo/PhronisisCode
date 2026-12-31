@@ -24,12 +24,12 @@ function defaultStorage(): QualityStorage | null {
 }
 
 export function loadMapQuality(storage: QualityStorage | null = defaultStorage()): MapQuality {
-  if (!storage) return 'standard';
+  if (!storage) return 'light';
   try {
     const v = storage.getItem(MAP_QUALITY_KEY);
-    return isMapQuality(v) ? v : 'standard';
+    return isMapQuality(v) ? v : 'light';
   } catch {
-    return 'standard';
+    return 'light';
   }
 }
 
@@ -52,23 +52,75 @@ export function pixelRatioForQuality(quality: MapQuality, devicePixelRatio: numb
   return Math.min(dpr, CAPS[quality]);
 }
 
+/** Liberty layers kept while riding; everything else (labels, tunnels, minor fills, footpaths, ramps, most bridge variants...) is hidden. */
+const RIDE_KEEP_LAYERS = new Set([
+  'background',
+  'park',
+  'landuse_residential',
+  'landcover_wood',
+  'landcover_grass',
+  'water',
+  'waterway_river',
+  'building',
+  'building-3d',
+  'road_minor',
+  'road_minor_casing',
+  'road_secondary_tertiary',
+  'road_secondary_tertiary_casing',
+  'road_trunk_primary',
+  'road_trunk_primary_casing',
+  'road_motorway',
+  'road_motorway_casing',
+  'bridge_street',
+  'bridge_street_casing',
+  'bridge_secondary_tertiary',
+  'bridge_secondary_tertiary_casing',
+  'bridge_trunk_primary',
+  'bridge_trunk_primary_casing',
+  'bridge_motorway',
+  'bridge_motorway_casing',
+]);
+
 /**
- * Style layers that can be hidden during a ride without changing the street-level view.
- * Rendering ~60 extra style layers costs more than the pixels on integrated GPUs, so
- * labels, tunnels, boundaries, airfields, rail hatching and absent landcover are culled
- * until the rider returns to the overview map.
+ * Ride-only culling: keep the street-level base look (ground, greens, water, buildings,
+ * main roads, bridges, our route) and hide all labels and secondary style layers.
+ * Rendering ~30 instead of ~110 style layers roughly halves MapLibre's per-frame draw cost.
+ * Custom layers we add (route-*) are always kept.
  */
 export function isRideCulledLayer(layer: { id?: unknown; type?: unknown }): boolean {
   if (typeof layer.id !== 'string') return false;
   if (layer.type === 'symbol') return true;
-  const id = layer.id;
-  return (
-    id.startsWith('tunnel_') ||
-    id.startsWith('boundary_') ||
-    id.startsWith('aeroway_') ||
-    id.endsWith('_rail_hatching') ||
-    id === 'waterway_tunnel' ||
-    id === 'landcover_ice' ||
-    id === 'landcover_wetland'
-  );
+  if (layer.id.startsWith('route-')) return false;
+  return !RIDE_KEEP_LAYERS.has(layer.id);
+}
+
+/** Ride render cadence. 30fps is the default so frames stay steady on integrated GPUs / low clocks. */
+export type RideFps = 30 | 60;
+export const RIDE_FPS_KEY = 'vzfit.rideFps.v1';
+
+export function isRideFps(v: unknown): v is RideFps {
+  return v === 30 || v === 60;
+}
+
+export function loadRideFps(storage: QualityStorage | null = defaultStorage()): RideFps {
+  if (!storage) return 30;
+  try {
+    const raw = storage.getItem(RIDE_FPS_KEY);
+    const n = raw === null ? NaN : Number(raw);
+    return isRideFps(n) ? n : 30;
+  } catch {
+    return 30;
+  }
+}
+
+export function saveRideFps(
+  fps: RideFps,
+  storage: QualityStorage | null = defaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(RIDE_FPS_KEY, String(fps));
+  } catch {
+    /* ignore storage errors */
+  }
 }

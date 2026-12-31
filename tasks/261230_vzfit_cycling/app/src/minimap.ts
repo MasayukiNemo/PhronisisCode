@@ -1,6 +1,7 @@
 import { Map as MlMap, Marker, type GeoJSONSource } from 'maplibre-gl';
 import type { Feature, FeatureCollection, LineString } from 'geojson';
 import { MAP } from './config';
+import { isRideCulledLayer } from './quality';
 import type { RouteData } from './route';
 
 export interface MiniMapSize {
@@ -49,15 +50,24 @@ export class MiniMap {
       bearing: 0,
       interactive: false,
       attributionControl: false,
+      // Small overview map: cap resolution and skip fades to keep it cheap next to the main map.
+      pixelRatio: 1,
+      fadeDuration: 0,
     });
     this.map.on('load', () => {
       const map = this.map;
       if (!map) return;
       this.ready = true;
-      // Keep the overview clean: no labels/icons/extruded buildings.
+      // Keep the overview clean and cheap: no labels/icons/buildings and only the basic
+      // ride layers (the full Liberty style is far too heavy to repaint every few hundred ms).
       for (const layer of map.getStyle().layers ?? []) {
         if (typeof layer.id !== 'string') continue;
-        if (layer.type === 'symbol' || layer.type === 'fill-extrusion') {
+        if (
+          layer.type === 'symbol' ||
+          layer.id === 'building' ||
+          layer.id === 'building-3d' ||
+          isRideCulledLayer(layer)
+        ) {
           map.setLayoutProperty(layer.id, 'visibility', 'none');
         }
       }

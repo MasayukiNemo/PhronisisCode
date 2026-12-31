@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   isMapQuality,
   isRideCulledLayer,
+  isRideFps,
   loadMapQuality,
+  loadRideFps,
   MAP_QUALITY_KEY,
   pixelRatioForQuality,
+  RIDE_FPS_KEY,
   saveMapQuality,
+  saveRideFps,
   type QualityStorage,
 } from './quality';
 
@@ -21,20 +25,22 @@ function fakeStorage(initial: Record<string, string> = {}): QualityStorage & { d
 }
 
 describe('map quality preference', () => {
-  it('defaults to standard and rejects unknown values', () => {
+  it('defaults to light and rejects unknown values', () => {
     expect(MAP_QUALITY_KEY).toBe('vzfit.mapQuality.v1');
-    expect(loadMapQuality(null)).toBe('standard');
-    expect(loadMapQuality(fakeStorage())).toBe('standard');
-    expect(loadMapQuality(fakeStorage({ [MAP_QUALITY_KEY]: 'ultra' }))).toBe('standard');
+    expect(loadMapQuality(null)).toBe('light');
+    expect(loadMapQuality(fakeStorage())).toBe('light');
+    expect(loadMapQuality(fakeStorage({ [MAP_QUALITY_KEY]: 'ultra' }))).toBe('light');
     expect(isMapQuality('light')).toBe(true);
     expect(isMapQuality('ultra')).toBe(false);
   });
 
   it('persists the chosen quality and ignores storage failures', () => {
     const storage = fakeStorage();
-    saveMapQuality('light', storage);
-    expect(storage.data[MAP_QUALITY_KEY]).toBe('light');
-    expect(loadMapQuality(storage)).toBe('light');
+    saveMapQuality('standard', storage);
+    expect(storage.data[MAP_QUALITY_KEY]).toBe('standard');
+    expect(loadMapQuality(storage)).toBe('standard');
+    saveMapQuality('high', storage);
+    expect(loadMapQuality(storage)).toBe('high');
     const throwing: QualityStorage = {
       getItem: () => {
         throw new Error('blocked');
@@ -43,7 +49,7 @@ describe('map quality preference', () => {
         throw new Error('quota');
       },
     };
-    expect(loadMapQuality(throwing)).toBe('standard');
+    expect(loadMapQuality(throwing)).toBe('light');
     expect(() => saveMapQuality('high', throwing)).not.toThrow();
   });
 
@@ -60,35 +66,72 @@ describe('map quality preference', () => {
 });
 
 describe('isRideCulledLayer', () => {
-  it('culls labels, tunnels, boundaries, airfields, rail hatching and absent landcover during rides', () => {
-    const culled = [
-      { id: 'poi_r20', type: 'symbol' },
-      { id: 'highway-name-minor', type: 'symbol' },
-      { id: 'tunnel_minor', type: 'line' },
-      { id: 'boundary_2', type: 'line' },
-      { id: 'aeroway_runway', type: 'line' },
-      { id: 'road_major_rail_hatching', type: 'line' },
-      { id: 'bridge_transit_rail_hatching', type: 'line' },
-      { id: 'waterway_tunnel', type: 'line' },
-      { id: 'landcover_ice', type: 'fill' },
-      { id: 'landcover_wetland', type: 'fill' },
-    ];
-    for (const layer of culled) expect(isRideCulledLayer(layer), layer.id).toBe(true);
-  });
-
-  it('keeps the street-level base layers', () => {
+  it('keeps the street-level base layers and our route layers', () => {
     const kept = [
       { id: 'background', type: 'background' },
       { id: 'water', type: 'fill' },
       { id: 'park', type: 'fill' },
       { id: 'building-3d', type: 'fill-extrusion' },
       { id: 'road_minor', type: 'line' },
-      { id: 'road_major_rail', type: 'line' },
       { id: 'road_motorway', type: 'line' },
       { id: 'bridge_motorway', type: 'line' },
       { id: 'route-line', type: 'line' },
-      { type: 'line' },
+      { id: 'route-casing', type: 'line' },
     ];
     for (const layer of kept) expect(isRideCulledLayer(layer), String(layer.id)).toBe(false);
+  });
+
+  it('culls labels, tunnels, minor land use, paths, rails and secondary bridge variants', () => {
+    const culled = [
+      { id: 'poi_r20', type: 'symbol' },
+      { id: 'generic_label', type: 'symbol' },
+      { id: 'highway-name-minor', type: 'symbol' },
+      { id: 'tunnel_minor', type: 'line' },
+      { id: 'boundary_2', type: 'line' },
+      { id: 'aeroway_runway', type: 'line' },
+      { id: 'road_major_rail', type: 'line' },
+      { id: 'road_path_pedestrian', type: 'line' },
+      { id: 'road_service_track', type: 'line' },
+      { id: 'road_link', type: 'line' },
+      { id: 'bridge_path_pedestrian', type: 'line' },
+      { id: 'landuse_school', type: 'fill' },
+      { id: 'landcover_sand', type: 'fill' },
+      { id: 'natural_earth', type: 'raster' },
+      { id: 'waterway_other', type: 'line' },
+      { id: 'unknown_future_layer', type: 'line' },
+    ];
+    for (const layer of culled) expect(isRideCulledLayer(layer), String(layer.id)).toBe(true);
+  });
+});
+
+describe('ride frame rate', () => {
+  it('defaults to 30fps and accepts only 30 or 60', () => {
+    expect(RIDE_FPS_KEY).toBe('vzfit.rideFps.v1');
+    expect(loadRideFps(null)).toBe(30);
+    expect(loadRideFps(fakeStorage())).toBe(30);
+    expect(loadRideFps(fakeStorage({ [RIDE_FPS_KEY]: '45' }))).toBe(30);
+    expect(loadRideFps(fakeStorage({ [RIDE_FPS_KEY]: 'abc' }))).toBe(30);
+    expect(isRideFps(30)).toBe(true);
+    expect(isRideFps(60)).toBe(true);
+    expect(isRideFps(120)).toBe(false);
+  });
+
+  it('persists 60fps and ignores storage failures', () => {
+    const storage = fakeStorage();
+    saveRideFps(60, storage);
+    expect(storage.data[RIDE_FPS_KEY]).toBe('60');
+    expect(loadRideFps(storage)).toBe(60);
+    saveRideFps(30, storage);
+    expect(loadRideFps(storage)).toBe(30);
+    const throwing: QualityStorage = {
+      getItem: () => {
+        throw new Error('blocked');
+      },
+      setItem: () => {
+        throw new Error('quota');
+      },
+    };
+    expect(loadRideFps(throwing)).toBe(30);
+    expect(() => saveRideFps(60, throwing)).not.toThrow();
   });
 });

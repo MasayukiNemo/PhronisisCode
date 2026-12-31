@@ -1,12 +1,12 @@
 /** Reverse-geocoding helpers that work on already loaded OpenMapTiles vector features (no extra requests). */
-import { haversine } from './route';
-
 export type LonLatTuple = [number, number];
 
 export interface NamedRoad {
   name: string;
   clazz: string;
   lines: LonLatTuple[][];
+  /** Min/max of all points, used to skip far roads without scanning segments. */
+  bbox?: { minLon: number; minLat: number; maxLon: number; maxLat: number };
 }
 
 export interface NamedPlace {
@@ -88,7 +88,20 @@ export function roadsFromFeatures(features: SourceFeatureLike[]): NamedRoad[] {
     else if (g.type === 'MultiLineString' && Array.isArray(g.coordinates)) {
       for (const line of g.coordinates) addLine(line);
     }
-    if (lines.length > 0) out.push({ name, clazz, lines });
+    if (lines.length === 0) continue;
+    let minLon = Infinity;
+    let minLat = Infinity;
+    let maxLon = -Infinity;
+    let maxLat = -Infinity;
+    for (const line of lines) {
+      for (const [lon, lat] of line) {
+        if (lon < minLon) minLon = lon;
+        if (lon > maxLon) maxLon = lon;
+        if (lat < minLat) minLat = lat;
+        if (lat > maxLat) maxLat = lat;
+      }
+    }
+    out.push({ name, clazz, lines, bbox: { minLon, minLat, maxLon, maxLat } });
   }
   return out;
 }
@@ -111,8 +124,20 @@ export function placesFromFeatures(features: SourceFeatureLike[]): NamedPlace[] 
 export function nearestRoadName(roads: NamedRoad[], lon: number, lat: number): string | null {
   let bestName: string | null = null;
   let bestDist = ROAD_MAX_DIST_M;
+  const dLatMax = ROAD_MAX_DIST_M / 110540 + 1e-9;
+  const dLonMax = ROAD_MAX_DIST_M / (111320 * Math.max(0.2, Math.cos(lat * RAD))) + 1e-9;
   for (const road of roads) {
     if (!road.name || EXCLUDED_ROAD_CLASSES.has(road.clazz)) continue;
+    const b = road.bbox;
+    if (
+      b &&
+      (lat < b.minLat - dLatMax ||
+        lat > b.maxLat + dLatMax ||
+        lon < b.minLon - dLonMax ||
+        lon > b.maxLon + dLonMax)
+    ) {
+      continue;
+    }
     let dist = Infinity;
     for (const line of road.lines) {
       for (let i = 1; i < line.length; i++) {
@@ -135,9 +160,14 @@ export function nearestRoadName(roads: NamedRoad[], lon: number, lat: number): s
 export function nearestAreaName(places: NamedPlace[], lon: number, lat: number): string | null {
   const nearestLocal = new Map<string, number>();
   const nearestWard = new Map<string, number>();
+  const mPerLat = 110540;
+  const mPerLon = 111320 * Math.cos(lat * RAD);
   for (const place of places) {
     if (!place.name) continue;
-    const dist = haversine(lon, lat, place.lon, place.lat);
+    const dy = (place.lat - lat) * mPerLat;
+    if (Math.abs(dy) > WARD_MAX_DIST_M) continue;
+    const dx = (place.lon - lon) * mPerLon;
+    const dist = Math.sqrt(dx * dx + dy * dy);
     if (LOCAL_AREA_CLASSES.has(place.clazz) && dist <= LOCAL_AREA_MAX_DIST_M) {
       // Prefer town-block names (neighbourhood) over broader quarter/hamlet labels when close.
       const penalty = place.clazz === 'neighbourhood' ? 0 : place.clazz === 'quarter' ? 30 : 60;

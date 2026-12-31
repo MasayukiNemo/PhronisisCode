@@ -35,10 +35,14 @@ import { sampleAt, haversine, type LonLat, type RouteData, type RoutePoint } fro
 import { isMapMode, loadMapMode, saveMapMode, type MapMode } from './scenery';
 import {
   isMapQuality,
+  isRideFps,
   loadMapQuality,
+  loadRideFps,
   pixelRatioForQuality,
   saveMapQuality,
+  saveRideFps,
   type MapQuality,
+  type RideFps,
 } from './quality';
 import { ScreenWakeLock } from './wakelock';
 import { BleCadenceSensor, type SensorState } from './ble';
@@ -423,6 +427,9 @@ function readCamInputs(): void {
 
 let mapMode: MapMode = loadMapMode();
 let mapQuality: MapQuality = loadMapQuality();
+let rideFps: RideFps = loadRideFps();
+/** Timestamp of the last ride render; used to pace frames at rideFps (default 30fps). */
+let lastRideRenderAt = 0;
 const mapView = new MapView($('map'), mapMode);
 mapView.setPixelRatio(pixelRatioForQuality(mapQuality, window.devicePixelRatio));
 const minimap = new MiniMap($('minimap'), $('minimap-map'));
@@ -471,6 +478,30 @@ for (const btn of qualityButtons) {
   btn.addEventListener('click', () => {
     const q = btn.dataset.quality;
     if (isMapQuality(q)) setMapQuality(q);
+  });
+}
+
+const fpsButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-fps]'));
+
+function updateFpsButtons(): void {
+  for (const btn of fpsButtons) {
+    const active = Number(btn.dataset.fps) === rideFps;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+}
+
+function setRideFps(fps: RideFps): void {
+  if (fps === rideFps) return;
+  rideFps = fps;
+  saveRideFps(fps);
+  updateFpsButtons();
+}
+
+for (const btn of fpsButtons) {
+  btn.addEventListener('click', () => {
+    const n = Number(btn.dataset.fps);
+    if (isRideFps(n)) setRideFps(n);
   });
 }
 
@@ -853,6 +884,7 @@ function startRide(): void {
   acc = 0;
   lastFrameAt = performance.now();
   lastHudAt = 0;
+  lastRideRenderAt = 0;
   updateHudNow();
   updateCamera();
 }
@@ -1155,25 +1187,32 @@ function frame(now: number): void {
   if (screen === 'ride' && engine && route) {
     const raw = sensor.connected ? sensor.read() : (demoSource?.read() ?? 0);
     acc += dt;
-    let guard = 0;
-    while (acc >= MODEL.stepSec && guard < 8) {
-      engine.update(MODEL.stepSec, raw);
-      acc -= MODEL.stepSec;
-      guard++;
+    // Pace ride rendering to a steady cadence (30fps by default) instead of rendering
+    // on every display refresh. Skipping a display frame keeps frame times evenly spaced
+    // and roughly halves CPU/GPU load, avoiding 60/30/45fps oscillation.
+    const minGap = 1000 / rideFps - 6;
+    if (lastRideRenderAt === 0 || now - lastRideRenderAt >= minGap) {
+      lastRideRenderAt = now;
+      let guard = 0;
+      while (acc >= MODEL.stepSec && guard < 8) {
+        engine.update(MODEL.stepSec, raw);
+        acc -= MODEL.stepSec;
+        guard++;
+      }
+      if (guard >= 8) acc = 0;
+      updateCamera();
+      updateCompassNeedle(engine.position().heading);
+      if (now - lastMiniAt > 500) {
+        lastMiniAt = now;
+        const pos = engine.position();
+        minimap.update(pos.lon, pos.lat, activeMiniSize().zoom);
+      }
+      if (now - lastHudAt > 50) {
+        lastHudAt = now;
+        updateHudNow();
+      }
+      if (engine.finished) finishRide();
     }
-    if (guard >= 8) acc = 0;
-    updateCamera();
-    updateCompassNeedle(engine.position().heading);
-    if (now - lastMiniAt > 80) {
-      lastMiniAt = now;
-      const pos = engine.position();
-      minimap.update(pos.lon, pos.lat, activeMiniSize().zoom);
-    }
-    if (now - lastHudAt > 66) {
-      lastHudAt = now;
-      updateHudNow();
-    }
-    if (engine.finished) finishRide();
   }
   requestAnimationFrame(frame);
 }
@@ -1474,6 +1513,7 @@ syncMiniControls();
 updatePickButtons();
 updateMapModeButtons();
 updateQualityButtons();
+updateFpsButtons();
 renderScenarioList();
 renderHistory();
 applyBuilding();

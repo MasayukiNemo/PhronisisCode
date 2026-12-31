@@ -86,6 +86,8 @@ export class MapView {
       maxPitch: 89,
       maxZoom: 25,
       attributionControl: { compact: true },
+      // No tile/label fade animations: avoids extra repaint frames between camera updates.
+      fadeDuration: 0,
     });
     this.scenery = new SceneryController({
       hasLayer: (id) => Boolean(this.map.getLayer(id)),
@@ -423,6 +425,10 @@ export class MapView {
       pitch,
       zoom,
     });
+    // Render synchronously in the same animation frame as the camera update. Without this,
+    // MapLibre schedules its paint on the *next* vsync, so a slow frame slips by 2 vsyncs
+    // (50ms gap at 30fps). A synchronous redraw keeps rendered frames evenly spaced ~33ms.
+    if (this.styleReady) this.map.redraw();
   }
 
   leaveRide(): void {
