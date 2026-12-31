@@ -6,6 +6,16 @@ import {
 } from './model';
 import { gradeAt, pointAt, routeHasElevation, type RouteData, type RoutePoint } from './route';
 
+/** Mutable ride progress needed to resume a saved ride exactly where it was. */
+export interface RideEngineState {
+  s: number;
+  v: number;
+  cadence: number;
+  elapsed: number;
+  maxV: number;
+  cadenceSum: number;
+}
+
 /** Ride simulation: cadence in, distance along the route out. */
 export class RideEngine {
   readonly route: RouteData;
@@ -74,6 +84,49 @@ export class RideEngine {
       this.s = this.route.total;
       this.finished = true;
     }
+  }
+
+  /** Current ride progress for quick save (does not include derived/cached fields). */
+  snapshot(): RideEngineState {
+    return {
+      s: this.s,
+      v: this.v,
+      cadence: this.cadence,
+      elapsed: this.elapsed,
+      maxV: this.maxV,
+      cadenceSum: this.cadenceSum,
+    };
+  }
+
+  /**
+   * Resume from a saved snapshot. Invalid values are ignored/clamped; the route is never
+   * replaced here. Speed and cadence are restored as-is so the next update continues naturally.
+   * The route and developmentM are owned by the caller (this.route / this.developmentM);
+   * restore() only restores ride progress and leaves those two as set by the caller.
+   */
+  restore(state?: Partial<RideEngineState> | null): void {
+    const st = state && typeof state === 'object' ? state : {};
+    const num = (v: unknown, fallback: number, lo: number, hi: number): number => {
+      const n = typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+      return Math.max(lo, Math.min(hi, n));
+    };
+    this.s = num(st.s, 0, 0, this.route.total);
+    this.v = num(st.v, 0, 0, MODEL.maxEqSpeedMps);
+    this.cadence = num(st.cadence, 0, 0, 240);
+    this.elapsed = num(st.elapsed, 0, 0, 1e9);
+    this.maxV = Math.max(this.v, num(st.maxV, 0, 0, MODEL.maxEqSpeedMps));
+    this.cadenceSum = num(st.cadenceSum, 0, 0, 1e12);
+    this.powerW = powerFromCadence(this.cadence);
+    this.grade = gradeAt(
+      this.route,
+      this.s,
+      MODEL.gradeWindowM,
+      MODEL.gradeClamp,
+      this.hasElevation,
+    );
+    this.finished = false;
+    this.cachedPos = null;
+    this.cachedPosS = -1;
   }
 
   /** Cached per s while stopped/same frame: callers must treat the returned object as read-only. */

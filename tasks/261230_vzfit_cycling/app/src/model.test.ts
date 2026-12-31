@@ -71,4 +71,31 @@ describe('speed model', () => {
     expect(equilibriumSpeedWithDevelopment(240, 0, 15)).toBeLessThanOrEqual(MODEL.maxEqSpeedMps);
   });
 
+  it('softens uphill slowdown with uphillGradeExponent (sqrt) but leaves flat/downhill unchanged', () => {
+    const cad = 80;
+    const dev = 5.6;
+    const flatSpeed = (cad / 60) * dev;
+    const power = powerFromCadence(cad);
+    const flatEq = equilibriumSpeed(power, 0);
+    const rawUpRatio = equilibriumSpeed(power, 0.03) / flatEq;
+    const rawDownRatio = equilibriumSpeed(power, -0.03) / flatEq;
+    expect(MODEL.uphillGradeExponent).toBeGreaterThan(0);
+    expect(MODEL.uphillGradeExponent).toBeLessThan(1);
+    // Uphill factor = raw power-model ratio ^ exponent (0.5 = square root).
+    expect(equilibriumSpeedWithDevelopment(cad, 0.03, dev)).toBeCloseTo(
+      flatSpeed * Math.pow(rawUpRatio, MODEL.uphillGradeExponent),
+      6,
+    );
+    // 80rpm / 3% is now ~20 km/h instead of the raw model's ~15.5 km/h.
+    const upKmh = equilibriumSpeedWithDevelopment(cad, 0.03, dev) * 3.6;
+    expect(upKmh).toBeGreaterThan(19);
+    expect(upKmh).toBeLessThan(22);
+    expect(upKmh).toBeGreaterThan(flatSpeed * rawUpRatio * 3.6 + 3);
+    // Downhill keeps the raw power-model boost.
+    expect(equilibriumSpeedWithDevelopment(cad, -0.03, dev)).toBeCloseTo(
+      flatSpeed * rawDownRatio,
+      6,
+    );
+    expect(equilibriumSpeedWithDevelopment(cad, 0, dev)).toBeCloseTo(flatSpeed, 6);
+  });
 });

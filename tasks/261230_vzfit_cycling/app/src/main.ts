@@ -59,6 +59,20 @@ import {
 import { ScreenWakeLock } from './wakelock';
 import { BleCadenceSensor, type SensorState } from './ble';
 import {
+  busGuideText,
+  stationGuideText,
+  transitGuidanceAt,
+  type TransitGuidance,
+} from './transit';
+import {
+  loadQuickSave,
+  makeQuickSave,
+  quickSaveSummary,
+  quickSaveToRoute,
+  saveQuickSave,
+  type QuickSave,
+} from './quicksave';
+import {
   connectedGamepads,
   KeyboardCadenceSource,
   pressedButtonIndices,
@@ -85,6 +99,8 @@ const els = {
   previewWarning: $('preview-warning'),
   btnSeed: $<HTMLButtonElement>('btn-seed'),
   btnClear: $<HTMLButtonElement>('btn-clear'),
+  btnQuickLoad: $<HTMLButtonElement>('btn-quick-load'),
+  quickStatus: $('quick-status'),
   btnConnect: $<HTMLButtonElement>('btn-connect'),
   btnMapCache: $<HTMLButtonElement>('btn-map-cache'),
   mapCacheStatus: $('map-cache-status'),
@@ -123,6 +139,17 @@ const els = {
   guideAnnounce: $('guide-announce'),
   rideSource: $('ride-source'),
   btnRideBle: $<HTMLButtonElement>('btn-ride-ble'),
+  btnQuickSave: $<HTMLButtonElement>('btn-quick-save'),
+  quickAnnounce: $('quick-announce'),
+  sbBearing: $('sb-bearing'),
+  sbArea: $('sb-area'),
+  sbRoad: $('sb-road'),
+  sbStation: $('sb-station'),
+  sbBus: $('sb-bus'),
+  sbEle: $('sb-ele'),
+  sbGrade: $('sb-grade'),
+  sbRem: $('sb-rem'),
+  sbProgress: $('sb-progress'),
   btnMinimap: $<HTMLButtonElement>('btn-minimap'),
   btnCam: $<HTMLButtonElement>('btn-cam'),
   mmSmallW: $<HTMLInputElement>('mm-small-w'),
@@ -197,6 +224,18 @@ let lastLocPos: LonLat | null = null;
 let lastLocMissing = false;
 let locFailStreak = 0;
 let locAreaFailStreak = 0;
+let lastLocRoadText = '';
+let lastLocAreaText = '';
+let lastTransitTickAt = 0;
+let transitGuide: TransitGuidance = {
+  nextStation: null,
+  nextBus: null,
+  nearestStation: null,
+  nearestBus: null,
+};
+let lastSbProgress = -1;
+let quickSave: QuickSave | null = loadQuickSave();
+let quickSaveFlashTimer: number | null = null;
 let lastBearingKey = '';
 let lastNeedleRot = '';
 let lastGuideKey = '';
@@ -699,7 +738,7 @@ function renderModelInfo(): void {
   els.modelInfo.innerHTML =
     `<h3>推定モデル（実測はケイデンスと時間のみ）</h3>` +
     `<p>1漕ぎの進み: ${developmentM.toFixed(1)} m/回転（設定で変更可）。平坦時の速度 = ケイデンス/60 × ${developmentM.toFixed(1)} m/秒換算（60rpm ${flatSpeedKmh(60, developmentM).toFixed(1)}km/h、90rpm ${flatSpeedKmh(90, developmentM).toFixed(1)}km/h、上限 ${Math.round(m.maxEqSpeedMps * 3.6)}km/h）</p>` +
-    `<p>勾配: パワー仮定の抵抗比（下の F）で平坦時速度を補正（登りは遅く、下りは速く）</p>` +
+    `<p>勾配: パワー仮定の抵抗比（下の F）で平坦時速度を補正（登りは抵抗比の ${m.uphillGradeExponent} 乗で緩和、下りはそのまま速く）</p>` +
     `<p>推定パワー（参考値）: P = ${m.pRefW}W × min(ケイデンス, ${m.maxCadenceRpm}) / ${m.refCadenceRpm}</p>` +
     `<p>抵抗: F = m g sinθ + Crr m g cosθ + ½ ρ CdA v²</p>` +
     `<p>慣性: 平衡速度へ時定数 τ で追従（加速 ${m.tauAccelSec}秒 / 惰性 ${m.tauCoastSec}秒）</p>` +
@@ -724,6 +763,116 @@ function readDevelopment(): void {
 }
 
 els.devInput.addEventListener('change', readDevelopment);
+
+function renderQuickStatus(): void {
+  if (quickSave) {
+    els.btnQuickLoad.disabled = false;
+    els.quickStatus.textContent = `保存済み: ${quickSaveSummary(quickSave)}`;
+  } else {
+    els.btnQuickLoad.disabled = true;
+    els.quickStatus.textContent = 'クイック保存なし';
+  }
+}
+
+function saveQuickNow(): void {
+  if (screen !== 'ride' || !engine || !route) return;
+  let ok = false;
+  try {
+    const snap = makeQuickSave({
+      route,
+      ride: engine.snapshot(),
+      cam,
+      activePreset,
+      developmentM,
+      mapMode,
+      mapQuality,
+      rideFps,
+    });
+    ok = saveQuickSave(snap);
+    if (ok) {
+      quickSave = snap;
+      renderQuickStatus();
+    }
+  } catch {
+    ok = false;
+  }
+  els.btnQuickSave.textContent = ok ? '保存しました' : '保存できません';
+  els.btnQuickSave.classList.toggle('saved', ok);
+  els.quickAnnounce.textContent = ok ? 'クイック保存しました' : 'クイック保存に失敗しました';
+  if (quickSaveFlashTimer !== null) window.clearTimeout(quickSaveFlashTimer);
+  quickSaveFlashTimer = window.setTimeout(() => {
+    quickSaveFlashTimer = null;
+    els.btnQuickSave.textContent = 'クイック保存';
+    els.btnQuickSave.classList.remove('saved');
+  }, 1500);
+}
+
+function loadQuickNow(): void {
+  const fresh = loadQuickSave();
+  if (!fresh) {
+    quickSave = null;
+    renderQuickStatus();
+    els.setupHint.textContent = 'クイック保存がありません';
+    return;
+  }
+  let savedRoute: RouteData;
+  try {
+    savedRoute = quickSaveToRoute(fresh);
+  } catch {
+    els.setupHint.textContent = 'クイック保存のルートを読み込めません';
+    return;
+  }
+  quickSave = fresh;
+  setMapMode(fresh.mapMode);
+  setMapQuality(fresh.mapQuality);
+  setRideFps(fresh.rideFps);
+  developmentM = fresh.developmentM;
+  saveDevelopment(developmentM);
+  syncDevelopment();
+  renderModelInfo();
+  Object.assign(cam, fresh.cam);
+  activePreset = fresh.activePreset;
+  syncCamInputs();
+  renderPresetRows();
+  applyBuilding();
+  routeSeq++;
+  currentAbort?.abort();
+  currentAbort = null;
+  route = savedRoute;
+  routeWarning = null;
+  els.scenarioPanel.classList.add('hidden');
+  start = { lon: savedRoute.points[0].lon, lat: savedRoute.points[0].lat };
+  const last = savedRoute.points[savedRoute.points.length - 1];
+  end = { lon: last.lon, lat: last.lat };
+  pickMode = 'end';
+  updatePickButtons();
+  mapView.setMarkers(start, end);
+  mapView.drawRoute(savedRoute);
+  // Quick load resumes the saved ride directly (it does not re-record history).
+  startRide();
+  if (engine) {
+    engine.restore(fresh.ride);
+    Object.assign(camNow, cam);
+    gradeNow = engine.grade;
+    profileHandle?.update(engine.s);
+    // startRide() ran updateHudNow() at s=0 before restore; force location/transit/minimap
+    // to refresh immediately from the restored position instead of waiting up to 1s.
+    lastLocAt = 0;
+    lastLocPos = null;
+    lastLocMissing = false;
+    lastTransitTickAt = 0;
+    lastMiniAt = 0;
+    lastHudAt = 0;
+    updateHudNow();
+    updateCamera();
+    const pos = engine.position();
+    if (miniSettings.mode !== 'none' && els.camPanel.classList.contains('hidden')) {
+      minimap.update(pos.lon, pos.lat, activeMiniSize().zoom);
+    }
+  }
+  els.quickAnnounce.textContent = 'クイック保存から再開しました';
+  renderQuickStatus();
+}
 
 function showPreview(r: RouteData, warning: string | null): void {
   els.previewName.textContent = r.name;
@@ -990,6 +1139,11 @@ function resetRideGuidance(r: RouteData): void {
   lastLocMissing = false;
   locFailStreak = 0;
   locAreaFailStreak = 0;
+  lastLocRoadText = '';
+  lastLocAreaText = '';
+  lastTransitTickAt = 0;
+  transitGuide = { nextStation: null, nextBus: null, nearestStation: null, nearestBus: null };
+  lastSbProgress = -1;
   lastBearingKey = '';
   lastNeedleRot = '';
   lastGuideKey = '';
@@ -1007,6 +1161,16 @@ function resetRideGuidance(r: RouteData): void {
   els.compassSvg.style.transform = 'rotate(0deg)';
   els.hudRoad.textContent = '位置情報を取得中…';
   els.hudArea.textContent = '';
+  setText(els.sbBearing, '北 0°');
+  setText(els.sbArea, '位置情報を取得中…');
+  setText(els.sbRoad, '—');
+  setText(els.sbStation, '—');
+  setText(els.sbBus, '—');
+  setText(els.sbEle, '—');
+  setText(els.sbGrade, '—');
+  els.sbGrade.classList.remove('grade-up', 'grade-down');
+  setText(els.sbRem, `${(r.total / 1000).toFixed(2)} km`);
+  els.sbProgress.style.transform = 'scaleX(0)';
 }
 
 /** Rotate the compass via CSS transform (compositor-friendly) every frame, matching the map rotation. */
@@ -1025,6 +1189,7 @@ function updateNavigationHud(pos: RoutePoint): void {
     lastBearingKey = bearingKey;
     els.hudBearing.textContent = compassLabel(heading);
     els.hudBearingDeg.textContent = `${Math.round(heading) % 360}°`;
+    setText(els.sbBearing, `${compassLabel(heading)} ${Math.round(heading) % 360}°`);
   }
 
   const now = performance.now();
@@ -1039,25 +1204,37 @@ function updateNavigationHud(pos: RoutePoint): void {
       lastLocMissing = !loc.road && !loc.area;
       if (loc.road) {
         locFailStreak = 0;
-        if (els.hudRoad.textContent !== loc.road) els.hudRoad.textContent = loc.road;
+        lastLocRoadText = loc.road;
       } else {
         locFailStreak++;
-        if (locFailStreak >= 3) {
-          if (els.hudRoad.textContent !== '道路名なし') els.hudRoad.textContent = '道路名なし';
-        }
+        if (locFailStreak >= 3) lastLocRoadText = '道路名なし';
+      }
+      if (loc.road || locFailStreak >= 3) {
+        setText(els.hudRoad, lastLocRoadText);
+        setText(els.sbRoad, lastLocRoadText);
       }
       if (loc.area) {
         locAreaFailStreak = 0;
-        const areaText = `${loc.area} 付近`;
-        if (els.hudArea.textContent !== areaText) els.hudArea.textContent = areaText;
+        lastLocAreaText = `${loc.area} 付近`;
       } else {
         locAreaFailStreak++;
         if (locAreaFailStreak >= 3) {
-          const coords = `${pos.lat.toFixed(4)}, ${pos.lon.toFixed(4)}`;
-          if (els.hudArea.textContent !== coords) els.hudArea.textContent = coords;
+          lastLocAreaText = `${pos.lat.toFixed(4)}, ${pos.lon.toFixed(4)}`;
         }
       }
+      if (loc.area || locAreaFailStreak >= 3) {
+        setText(els.hudArea, lastLocAreaText);
+        setText(els.sbArea, lastLocAreaText);
+      }
     }
+  }
+  // Transit (station / bus stop) guidance: refresh from loaded POI tiles at most once a second.
+  if (now - lastTransitTickAt >= 1000) {
+    lastTransitTickAt = now;
+    mapView.refreshTransitIfNeeded();
+    transitGuide = transitGuidanceAt(mapView.transitAlongRoute(), engine.s);
+    setText(els.sbStation, stationGuideText(transitGuide));
+    setText(els.sbBus, busGuideText(transitGuide));
   }
 
   const s = engine.s;
@@ -1149,11 +1326,23 @@ function updateHudNow(): void {
   setText(els.hudDist, (engine.s / 1000).toFixed(2));
   setText(els.hudRem, ((route.total - engine.s) / 1000).toFixed(2));
   const gradePct = engine.grade * 100;
-  setText(els.hudGrade, `${gradePct >= 0 ? '+' : ''}${gradePct.toFixed(1)}`);
+  const gradeText = `${gradePct >= 0 ? '+' : ''}${gradePct.toFixed(1)}`;
+  setText(els.hudGrade, gradeText);
   els.hudGrade.classList.toggle('grade-up', gradeNow > GRADE_FEEL.deadband);
   els.hudGrade.classList.toggle('grade-down', gradeNow < -GRADE_FEEL.deadband);
   setText(els.hudTime, fmtTime(engine.elapsed));
-  updateNavigationHud(engine.position());
+  const posNow = engine.position();
+  updateNavigationHud(posNow);
+  setText(els.sbGrade, `${gradeText}%`);
+  els.sbGrade.classList.toggle('grade-up', gradeNow > GRADE_FEEL.deadband);
+  els.sbGrade.classList.toggle('grade-down', gradeNow < -GRADE_FEEL.deadband);
+  setText(els.sbEle, `${Math.round(posNow.ele)} m`);
+  setText(els.sbRem, `${Math.max(0, (route.total - engine.s) / 1000).toFixed(2)} km`);
+  const ratio = route.total > 0 ? Math.max(0, Math.min(1, engine.s / route.total)) : 0;
+  if (Math.abs(ratio - lastSbProgress) >= 0.002) {
+    lastSbProgress = ratio;
+    els.sbProgress.style.transform = `scaleX(${ratio.toFixed(3)})`;
+  }
   profileHandle?.update(engine.s);
 }
 
@@ -1381,6 +1570,14 @@ els.btnClear.addEventListener('click', () => {
   clearSelection();
 });
 
+els.btnQuickLoad.addEventListener('click', () => {
+  loadQuickNow();
+});
+
+els.btnQuickSave.addEventListener('click', () => {
+  saveQuickNow();
+});
+
 els.btnConnect.addEventListener('click', () => {
   if (sensor.usingBridge) return;
   if (sensor.connected) {
@@ -1592,6 +1789,7 @@ els.btnBack.addEventListener('click', () => {
 
 renderModelInfo();
 syncDevelopment();
+renderQuickStatus();
 applyCameraLimitsToInputs();
 syncCamInputs();
 renderPresetRows();

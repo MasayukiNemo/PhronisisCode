@@ -77,6 +77,8 @@ describe('isRideCulledLayer', () => {
       { id: 'bridge_motorway', type: 'line' },
       { id: 'route-line', type: 'line' },
       { id: 'route-casing', type: 'line' },
+      { id: 'ride-transit-station-label', type: 'symbol' },
+      { id: 'ride-transit-bus-dot', type: 'circle' },
     ];
     for (const layer of kept) expect(isRideCulledLayer(layer), String(layer.id)).toBe(false);
   });

@@ -71,6 +71,54 @@ describe('RideEngine', () => {
     expect(e.v).toBeLessThan(v0 * 0.3);
   });
 
+  it('snapshots and restores ride progress, refreshing derived state and cached position', () => {
+    const route = shortRoute();
+    const e = new RideEngine(route);
+    for (let i = 0; i < 300; i++) e.update(MODEL.stepSec, 90);
+    const state = e.snapshot();
+    const p0 = e.position();
+    expect(state.s).toBeGreaterThan(10);
+    expect(state.v).toBeGreaterThan(3);
+    expect(state.elapsed).toBeCloseTo(300 * MODEL.stepSec, 6);
+    expect(state.maxV).toBeGreaterThanOrEqual(state.v);
+
+    const r = new RideEngine(route);
+    r.restore(state);
+    expect(r.s).toBeCloseTo(state.s, 6);
+    expect(r.v).toBeCloseTo(state.v, 6);
+    expect(r.cadence).toBeCloseTo(state.cadence, 6);
+    expect(r.elapsed).toBeCloseTo(state.elapsed, 6);
+    expect(r.maxV).toBeCloseTo(state.maxV, 6);
+    expect(r.finished).toBe(false);
+    expect(r.powerW).toBeCloseTo(e.powerW, 6);
+    expect(r.grade).toBeCloseTo(e.grade, 6);
+    const restoredPos = r.position();
+    expect(restoredPos.lat).toBeCloseTo(p0.lat, 6);
+    expect(restoredPos.lon).toBeCloseTo(p0.lon, 6);
+    expect(restoredPos).not.toBe(p0);
+
+    // Out-of-range values are clamped rather than corrupting the engine.
+    r.restore({ s: -50, v: 999, cadence: 9999, elapsed: -1, maxV: -5, cadenceSum: -3 });
+    expect(r.s).toBe(0);
+    expect(r.v).toBeLessThanOrEqual(MODEL.maxEqSpeedMps);
+    expect(r.cadence).toBeLessThanOrEqual(240);
+    expect(r.elapsed).toBe(0);
+    expect(r.maxV).toBeGreaterThanOrEqual(r.v);
+    expect(r.snapshot().cadenceSum).toBe(0);
+    // Null/undefined snapshots are ignored safely (back to the start).
+    r.restore(undefined);
+    expect(r.s).toBe(0);
+    expect(r.v).toBe(0);
+    r.restore(null);
+    expect(r.s).toBe(0);
+    // Restoring exactly at the goal finishes on the next update.
+    r.restore({ s: route.total, v: 0, cadence: 0, elapsed: 10, maxV: 5, cadenceSum: 100 });
+    expect(r.finished).toBe(false);
+    r.update(MODEL.stepSec, 0);
+    expect(r.finished).toBe(true);
+    expect(r.s).toBeCloseTo(route.total, 6);
+  });
+
   it('reuses the sampled position while s is unchanged and refreshes it after moving/reset', () => {
     const e = new RideEngine(shortRoute());
     const p0 = e.position();

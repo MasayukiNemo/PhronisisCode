@@ -680,8 +680,11 @@ button.wide {
   top: 16px;
   right: 16px;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
   align-items: center;
+  max-width: calc(100vw - 32px);
   padding: 8px 10px;
   background: var(--panel);
   border: 1px solid var(--panel-border);
@@ -881,6 +884,201 @@ button.wide {
 .preset button {
   padding: 4px 8px;
   font-size: 11px;
+}
+
+.quick-row {
+  margin-top: 8px;
+}
+
+.quick-row .status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#btn-quick-save.saved {
+  background: rgba(61, 245, 192, 0.22);
+  border-color: rgba(61, 245, 192, 0.55);
+  color: var(--accent);
+}
+
+/* Signboard-style current-location plate (地名・道路・駅/バス停・方位・標高). */
+.signboard {
+  position: absolute;
+  left: 16px;
+  bottom: 140px;
+  width: min(328px, calc(100vw - 32px));
+  padding: 10px 12px 14px;
+  border-radius: 10px;
+  border: 2px solid #e8f1ff;
+  background: linear-gradient(180deg, #163f7a 0%, #0f2c58 55%, #0b2144 100%);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.45),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  color: #fff;
+  pointer-events: none;
+}
+
+.signboard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.signboard-plate {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #e8f1ff;
+  color: #0b2c5c;
+}
+
+.signboard-bearing {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffe08a;
+  font-variant-numeric: tabular-nums;
+}
+
+.signboard-area {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.signboard-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+.signboard-row b {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.sb-tag {
+  flex: none;
+  width: 42px;
+  text-align: center;
+  padding: 1px 0;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #0b1a2e;
+}
+
+.sb-road-tag {
+  background: #d8f5e9;
+}
+
+.sb-rail-tag {
+  background: #ffd166;
+}
+
+.sb-bus-tag {
+  background: #7fdcff;
+}
+
+.signboard-foot {
+  display: flex;
+  gap: 10px;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.24);
+  font-size: 10.5px;
+  color: #c7d8f2;
+}
+
+.signboard-foot b {
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+
+.signboard-foot b.grade-up {
+  color: #ffb86b;
+}
+
+.signboard-foot b.grade-down {
+  color: #7bd9ff;
+}
+
+.signboard-progress {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 5px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+
+.signboard-progress i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+@media (max-width: 1180px) {
+  .signboard {
+    width: min(300px, calc(100vw - 32px));
+  }
+
+  .demo-hint {
+    bottom: 310px;
+    max-width: calc(100vw - 32px);
+    white-space: normal;
+    text-align: center;
+  }
+}
+
+@media (max-width: 760px) {
+  .minimap {
+    top: 110px;
+  }
+}
+
+@media (max-height: 700px) {
+  .signboard {
+    bottom: 134px;
+    padding: 7px 10px 12px;
+  }
+
+  .signboard-area {
+    font-size: 13px;
+    padding-bottom: 3px;
+  }
+
+  .signboard-row {
+    margin-top: 3px;
+    font-size: 10.5px;
+  }
+
+  .signboard-foot {
+    margin-top: 4px;
+    padding-top: 4px;
+  }
 }
 
 .profile-wrap {

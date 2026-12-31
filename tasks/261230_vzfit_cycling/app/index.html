@@ -29,6 +29,10 @@
             <button id="btn-seed" type="button">シナリオ</button>
             <button id="btn-clear" type="button" class="ghost">クリア</button>
           </div>
+          <div class="row quick-row">
+            <button id="btn-quick-load" type="button">クイック読込</button>
+            <span id="quick-status" class="status" aria-live="polite">クイック保存なし</span>
+          </div>
           <div class="row">
             <button id="btn-connect" type="button">CAD70を接続</button>
             <span id="ble-status" class="status" data-state="idle" aria-live="polite">未接続</span>
@@ -164,6 +168,8 @@
         <div class="ride-top">
           <span id="ride-source" class="status" data-state="idle">デモ走行</span>
           <button id="btn-ride-ble" type="button" class="hidden">CAD70</button>
+          <button id="btn-quick-save" type="button" title="今の走行状態（位置・時間・カメラ・設定）を保存">クイック保存</button>
+          <span id="quick-announce" class="sr-only" aria-live="polite"></span>
           <button id="btn-minimap" type="button">ミニ地図: 小</button>
           <button id="btn-cam" type="button">視点</button>
           <button id="btn-info" type="button">推定モデル</button>
@@ -185,7 +191,7 @@
           ></label>
           <label class="slider"
             ><span>ズーム zoom</span
-            ><input id="cam-zoom" type="range" min="17.5" max="25" step="0.1" /><output
+            ><input id="cam-zoom" type="range" min="14" max="25" step="0.1" /><output
               id="cam-zoom-val"
             ></output
           ></label>
@@ -271,6 +277,28 @@
             </div>
           </div>
         </div>
+        <aside id="signboard" class="signboard" aria-label="現在地の案内板">
+          <div class="signboard-head">
+            <span class="signboard-plate">現在地案内</span>
+            <span id="sb-bearing" class="signboard-bearing">北 0°</span>
+          </div>
+          <div id="sb-area" class="signboard-area">位置情報を取得中…</div>
+          <div class="signboard-row">
+            <span class="sb-tag sb-road-tag">道路</span><b id="sb-road">—</b>
+          </div>
+          <div class="signboard-row">
+            <span class="sb-tag sb-rail-tag">駅</span><b id="sb-station">—</b>
+          </div>
+          <div class="signboard-row">
+            <span class="sb-tag sb-bus-tag">バス停</span><b id="sb-bus">—</b>
+          </div>
+          <div class="signboard-foot">
+            <span>標高 <b id="sb-ele">—</b></span>
+            <span>勾配 <b id="sb-grade">—</b></span>
+            <span>残り <b id="sb-rem">—</b></span>
+          </div>
+          <div class="signboard-progress" aria-hidden="true"><i id="sb-progress"></i></div>
+        </aside>
         <div class="profile-wrap">
           <svg id="profile" class="profile" aria-label="標高プロファイル"></svg>
         </div>

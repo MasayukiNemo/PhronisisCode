@@ -85,12 +85,13 @@ const RIDE_KEEP_LAYERS = new Set([
  * Ride-only culling: keep the street-level base look (ground, greens, water, buildings,
  * main roads, bridges, our route) and hide all labels and secondary style layers.
  * Rendering ~30 instead of ~110 style layers roughly halves MapLibre's per-frame draw cost.
- * Custom layers we add (route-*) are always kept.
+ * Custom layers we add (route-*, ride-transit-*) are always kept.
  */
 export function isRideCulledLayer(layer: { id?: unknown; type?: unknown }): boolean {
   if (typeof layer.id !== 'string') return false;
+  // Custom ride overlays (planned route, transit labels) stay even when they are symbols.
+  if (layer.id.startsWith('route-') || layer.id.startsWith('ride-transit-')) return false;
   if (layer.type === 'symbol') return true;
-  if (layer.id.startsWith('route-')) return false;
   return !RIDE_KEEP_LAYERS.has(layer.id);
 }
 

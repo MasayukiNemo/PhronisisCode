@@ -54,8 +54,16 @@ export function equilibriumSpeedWithDevelopment(
   const power = powerFromCadence(cad, m);
   const flatEq = equilibriumSpeed(power, 0, m);
   if (flatEq <= 0) return Math.min(flatSpeed, m.maxEqSpeedMps);
-  const gradeFactor = equilibriumSpeed(power, grade, m) / flatEq;
-  return Math.min(m.maxEqSpeedMps, flatSpeed * gradeFactor);
+  const rawGradeFactor = equilibriumSpeed(power, grade, m) / flatEq;
+  // The pure power model is very punitive on gentle city grades (3% drops a flat
+  // 26.9km/h at 80rpm to 15.5km/h). Soften only the uphill slowdown by raising the
+  // ratio to an exponent < 1 (default square root); downhill speed-up is unchanged.
+  const exp = m.uphillGradeExponent;
+  const softened =
+    rawGradeFactor < 1 && Number.isFinite(exp) && exp > 0 && exp < 1
+      ? Math.pow(rawGradeFactor, exp)
+      : rawGradeFactor;
+  return Math.min(m.maxEqSpeedMps, flatSpeed * softened);
 }
 
 /** Approach the equilibrium speed with a time constant (virtual inertia). */

@@ -96,8 +96,8 @@ export function gradePitchFor(
 
 /**
  * Effective zoom for a grade: uphill zooms in slightly, downhill zooms out (wider, faster).
- * The grade delta is clamped inside CAM_LIMITS; a base outside the limits (zoom-16 glide start)
- * passes through unchanged.
+ * The grade delta is clamped inside CAM_LIMITS; a base outside the limits passes through
+ * unchanged. (The ride-start glide starts at zoom 16, which is inside the widened 14–25 range.)
  */
 export function gradeZoomFor(
   grade: number,

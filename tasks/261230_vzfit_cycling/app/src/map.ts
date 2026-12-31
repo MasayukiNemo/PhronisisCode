@@ -23,8 +23,29 @@ import {
   type NamedPlace,
   type NamedRoad,
 } from './location';
+import {
+  addTransitStops,
+  combineRouteTransit,
+  routeBoundingBox,
+  routeTransitStops,
+  transitFromFeatures,
+  transitGeoJson,
+  transitInBox,
+  type TransitFeatureLike,
+  type TransitStop,
+  type TransitStopAtRoute,
+} from './transit';
 
 const ROUTE_SOURCE = 'planned-route';
+const TRANSIT_SOURCE = 'ride-transit';
+/** Layer ids touched by show/hide (label order: station is last, so it wins collisions). */
+const TRANSIT_LAYER_IDS = [
+  'ride-transit-station-dot',
+  'ride-transit-bus-dot',
+  'ride-transit-bus-label',
+  'ride-transit-station-label',
+] as const;
+const TRANSIT_EMPTY_RETRY_MAX = 3;
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
 function lineFeature(route: RouteData): Feature<LineString> {
@@ -85,6 +106,14 @@ export class MapView {
   /** Layer visibilities saved when ride-only layer culling was applied. */
   private rideHiddenLayers: Array<{ id: string; visibility: 'visible' | 'none' }> = [];
   private rideLayersHidden = false;
+  /** Transit stops accumulated from already-loaded POI tiles for the current ride. */
+  private rideRoute: RouteData | null = null;
+  private transitStops: TransitStop[] = [];
+  private routeTransit: TransitStopAtRoute[] = [];
+  private transitSig = '';
+  private transitNeedsQuery = false;
+  private transitEmptyTries = 0;
+  private lastTransitRefreshAt = 0;
 
   constructor(container: HTMLElement, initialMode: MapMode = 'simple', pixelRatio?: number) {
     this.container = container;
@@ -137,12 +166,20 @@ export class MapView {
         this.pendingRoute = null;
         this.drawRoute(route);
       }
+      if (this.rideRoute) {
+        this.ensureTransitLayers();
+        this.setTransitVisibility(true);
+        this.refreshTransitIfNeeded(true);
+      }
     });
     this.map.on('error', (e) => {
       console.warn('[map] error', e.error ?? e);
     });
     this.map.on('sourcedata', (e) => {
-      if (e.sourceId === 'openmaptiles') this.featuresDirty = true;
+      if (e.sourceId === 'openmaptiles') {
+        this.featuresDirty = true;
+        this.transitNeedsQuery = true;
+      }
     });
     this.map.on('click', (e) => {
       if (!this.clickEnabled || !this.clickHandler) return;
@@ -282,6 +319,168 @@ export class MapView {
     };
   }
 
+  /**
+   * Stations / bus stops accumulated from loaded POI tiles for the current ride route.
+   * Call refreshTransitIfNeeded() once per second while riding to pick up new tiles.
+   */
+  transitAlongRoute(): TransitStopAtRoute[] {
+    return this.routeTransit;
+  }
+
+  /**
+   * Refresh the transit cache from currently loaded tiles. Only queried when tiles change
+   * (sourcedata) or on demand; zero extra network. Newly found stops are merged and projected
+   * incrementally (existing stops are not merged/re-projected again).
+   */
+  refreshTransitIfNeeded(force = false): void {
+    const route = this.rideRoute;
+    if (!route || !this.styleReady) return;
+    const now = performance.now();
+    // If a query saw no POI features at all (tiles still loading), retry a few times every
+    // 2s; once POIs arrive we rely on sourcedata instead of polling.
+    const emptyRetry =
+      this.transitEmptyTries > 0 &&
+      this.transitEmptyTries <= TRANSIT_EMPTY_RETRY_MAX &&
+      now - this.lastTransitRefreshAt >= 2000;
+    if (!force && !this.transitNeedsQuery && !emptyRetry) return;
+    if (!force && now - this.lastTransitRefreshAt < 500) return;
+    this.lastTransitRefreshAt = now;
+    this.transitNeedsQuery = false;
+    let incoming: TransitStop[] = [];
+    try {
+      const filter: FilterSpecification = [
+        'match',
+        ['get', 'class'],
+        ['railway', 'bus', 'rail', 'train'],
+        true,
+        false,
+      ];
+      const features = this.map.querySourceFeatures('openmaptiles', {
+        sourceLayer: 'poi',
+        filter,
+      });
+      incoming = transitFromFeatures(features as unknown as TransitFeatureLike[]);
+    } catch (e) {
+      this.warnLocateOnce(e);
+      return;
+    }
+    this.transitEmptyTries = incoming.length === 0 ? this.transitEmptyTries + 1 : 0;
+    if (incoming.length === 0) return;
+    const nearby = transitInBox(incoming, routeBoundingBox(route));
+    if (nearby.length === 0) return;
+    const merged = addTransitStops(this.transitStops, nearby);
+    if (merged.added.length === 0) return;
+    this.transitStops = merged.stops;
+    const projected = routeTransitStops(merged.added, route);
+    if (projected.length === 0) return;
+    this.routeTransit = combineRouteTransit(this.routeTransit, projected);
+    this.applyTransitSource();
+  }
+
+  private ensureTransitLayers(): void {
+    if (!this.styleReady || this.map.getSource(TRANSIT_SOURCE)) return;
+    const map = this.map;
+    map.addSource(TRANSIT_SOURCE, { type: 'geojson', data: EMPTY });
+    const baseVisibility: 'none' = 'none';
+    map.addLayer({
+      id: 'ride-transit-station-dot',
+      type: 'circle',
+      source: TRANSIT_SOURCE,
+      filter: ['==', ['get', 'kind'], 'station'],
+      layout: { visibility: baseVisibility },
+      paint: {
+        'circle-radius': 6,
+        'circle-color': '#ffd166',
+        'circle-stroke-color': '#081426',
+        'circle-stroke-width': 2,
+      },
+    });
+    map.addLayer({
+      id: 'ride-transit-bus-dot',
+      type: 'circle',
+      source: TRANSIT_SOURCE,
+      filter: ['==', ['get', 'kind'], 'bus'],
+      layout: { visibility: baseVisibility },
+      paint: {
+        'circle-radius': 4,
+        'circle-color': '#4cc9ff',
+        'circle-stroke-color': '#081426',
+        'circle-stroke-width': 1.5,
+      },
+    });
+    // MapLibre places symbols from the LAST style layer to the first (PauseablePlacement
+    // iterates style order backwards), so the station label layer is added AFTER the bus
+    // label layer: stations are placed first and keep their names when labels collide.
+    map.addLayer({
+      id: 'ride-transit-bus-label',
+      type: 'symbol',
+      source: TRANSIT_SOURCE,
+      filter: ['==', ['get', 'kind'], 'bus'],
+      layout: {
+        visibility: baseVisibility,
+        'text-field': ['get', 'label'],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 12,
+        'text-max-width': 10,
+        'text-anchor': 'top',
+        'text-offset': [0, 0.7],
+        'text-padding': 2,
+        'symbol-sort-key': ['get', 'priority'],
+      },
+      paint: {
+        'text-color': '#0d3b4f',
+        'text-halo-color': '#ffffff',
+        'text-halo-width': 1.6,
+        'text-halo-blur': 0.2,
+      },
+    });
+    map.addLayer({
+      id: 'ride-transit-station-label',
+      type: 'symbol',
+      source: TRANSIT_SOURCE,
+      filter: ['==', ['get', 'kind'], 'station'],
+      layout: {
+        visibility: baseVisibility,
+        'text-field': ['get', 'label'],
+        'text-font': ['Noto Sans Bold'],
+        'text-size': 14,
+        'text-max-width': 10,
+        'text-anchor': 'top',
+        'text-offset': [0, 0.85],
+        'text-padding': 3,
+        'symbol-sort-key': ['get', 'priority'],
+      },
+      paint: {
+        'text-color': '#163c6b',
+        'text-halo-color': '#ffffff',
+        'text-halo-width': 2,
+        'text-halo-blur': 0.2,
+      },
+    });
+  }
+
+  private setTransitVisibility(visible: boolean): void {
+    if (!this.styleReady || !this.map.getSource(TRANSIT_SOURCE)) return;
+    for (const id of TRANSIT_LAYER_IDS) {
+      if (this.map.getLayer(id)) {
+        this.map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
+      }
+    }
+  }
+
+  private applyTransitSource(): void {
+    if (!this.styleReady) return;
+    this.ensureTransitLayers();
+    const src = this.map.getSource(TRANSIT_SOURCE) as GeoJSONSource | undefined;
+    if (!src) return;
+    const sig = this.routeTransit
+      .map((t) => `${t.kind}|${t.name}|${t.lon.toFixed(5)},${t.lat.toFixed(5)}|${Math.round(t.s)}`)
+      .join(';');
+    if (sig === this.transitSig) return;
+    this.transitSig = sig;
+    src.setData(transitGeoJson(this.routeTransit) as unknown as FeatureCollection);
+  }
+
   /** Nearest named road only (used for turn guidance). */
   locateRoad(lon: number, lat: number): string | null {
     this.ensureFeatureCaches(lon, lat);
@@ -291,7 +490,7 @@ export class MapView {
   private warnLocateOnce(e: unknown): void {
     if (this.locateWarned) return;
     this.locateWarned = true;
-    console.warn('[map] 読み込み済みタイルから地名を取得できません', e);
+    console.warn('[map] 読み込み済みタイルのフィーチャを取得できません', e);
   }
 
   /** Hide style layers that do not contribute to the street-level ride view (labels, tunnels, etc.). */
@@ -433,6 +632,18 @@ export class MapView {
     this.ensureRouteLayers();
     this.setRouteData(lineFeature(route));
     this.hasRideState = false;
+    this.rideRoute = route;
+    this.transitStops = [];
+    this.routeTransit = [];
+    this.transitSig = '';
+    this.transitNeedsQuery = true;
+    this.transitEmptyTries = 0;
+    this.lastTransitRefreshAt = 0;
+    if (this.styleReady) {
+      this.ensureTransitLayers();
+      this.setTransitVisibility(true);
+      this.refreshTransitIfNeeded(true);
+    }
     if (!this.riderMarker) {
       const el = document.createElement('div');
       el.className = 'rider';
@@ -516,6 +727,17 @@ export class MapView {
   }
 
   leaveRide(): void {
+    this.setTransitVisibility(false);
+    this.rideRoute = null;
+    this.transitStops = [];
+    this.routeTransit = [];
+    this.transitSig = '';
+    this.transitNeedsQuery = false;
+    this.transitEmptyTries = 0;
+    const transitSrc = this.styleReady
+      ? (this.map.getSource(TRANSIT_SOURCE) as GeoJSONSource | undefined)
+      : undefined;
+    transitSrc?.setData(EMPTY);
     this.setRideLayerCulling(false);
     this.riderMarker?.remove();
     this.riderMarker = null;

@@ -64,10 +64,15 @@ describe('grade feel', () => {
     expect(gradeZoomFor(-0.03, 24.7)).toBeLessThan(24.7);
     expect(gradeZoomFor(-0.03, 24.7)).toBeGreaterThan(24.4);
     expect(gradeZoomFor(0.5, 25)).toBe(GRADE_FEEL.maxZoom);
-    expect(gradeZoomFor(-0.5, 17.5)).toBe(GRADE_FEEL.minZoom);
-    // A base outside the camera limits (ride-start glide) passes through unchanged.
-    expect(gradeZoomFor(0.03, 16)).toBe(16);
-    expect(gradeZoomFor(-0.03, 16)).toBe(16);
+    expect(gradeZoomFor(-0.5, 14)).toBe(GRADE_FEEL.minZoom);
+    // 17.5 is now inside the widened zoom range, so it can breathe further out.
+    expect(gradeZoomFor(-0.5, 17.5)).toBeCloseTo(17.25, 2);
+    // A base outside the camera limits passes through unchanged.
+    expect(gradeZoomFor(0.03, 13)).toBe(13);
+    expect(gradeZoomFor(-0.03, 13)).toBe(13);
+    // The ride-start glide base (16) is inside the widened 14-25 range and breathes normally.
+    expect(gradeZoomFor(0.03, 16)).toBeGreaterThan(16);
+    expect(gradeZoomFor(-0.03, 16)).toBeLessThan(16);
   });
 
 });

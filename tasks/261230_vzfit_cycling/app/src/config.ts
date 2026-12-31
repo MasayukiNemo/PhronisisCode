@@ -12,6 +12,8 @@ export const MODEL = {
   stopSpeedMps: 0.14,
   gradeClamp: 0.15,
   gradeWindowM: 60,
+  /** Uphill slowdown softening: uphill grade factor is raised to this power (<1 = less drop). */
+  uphillGradeExponent: 0.5,
   maxEqSpeedMps: 25,
   cadenceEmaTauSec: 0.8,
   cadenceDropTauSec: 0.35,
@@ -65,7 +67,8 @@ export const MAP = {
 /** Single source of truth for camera slider / preset bounds (UI, normalizer, README). */
 export const CAM_LIMITS = {
   pitch: { min: 60, max: 89 },
-  zoom: { min: 17.5, max: 25 },
+  /** Wide enough to pull back and see the neighbourhood (ride view can also use 14-16). */
+  zoom: { min: 14, max: 25 },
   lookAhead: { min: 0, max: 40 },
   topPad: { min: 0, max: 600 },
 } as const;
