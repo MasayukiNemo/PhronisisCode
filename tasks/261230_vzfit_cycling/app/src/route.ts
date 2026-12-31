@@ -6,7 +6,7 @@ export interface TrackPoint {
   ele: number;
 }
 
-export type RouteSource = 'brouter' | 'osrm' | 'seed' | 'scenario' | 'fallback';
+export type RouteSource = 'valhalla' | 'brouter' | 'osrm' | 'seed' | 'scenario' | 'fallback';
 
 export interface RouteData {
   name: string;
@@ -16,6 +16,8 @@ export interface RouteData {
   cum: number[];
   total: number;
   ascent: number;
+  /** True for intentional round-trip loops (start === end; keep the loop intact). */
+  roundTrip?: boolean;
 }
 
 const EARTH_R = 6371008.8;

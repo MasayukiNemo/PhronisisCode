@@ -25,6 +25,11 @@ export const CSC = {
 } as const;
 
 export const ROUTING = {
+  valhallaUrl: 'https://valhalla1.openstreetmap.de/route',
+  valhallaHeightUrl: 'https://valhalla1.openstreetmap.de/height',
+  /** Prefer ordinary roads/living-street avoidance to reduce narrow-alley turns. */
+  valhallaUseRoads: 0.9,
+  valhallaUseLivingStreets: 0.1,
   brouterUrl: 'https://brouter.de/brouter',
   profile: 'trekking',
   osrmBikeUrl: 'https://routing.openstreetmap.de/routed-bike/route/v1/bike',

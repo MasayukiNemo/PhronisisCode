@@ -227,6 +227,31 @@ describe('BleCadenceSensor reconnect loop', () => {
     expect(ok.store.get('vzfit.cad70.v1')).toContain('fake-cad70');
   });
 
+  it('uses the local bridge cadence automatically when it answers', async () => {
+    vi.useRealTimers();
+    const timers = {
+      setTimeout: (fn: () => void, ms: number) => globalThis.setTimeout(fn, ms),
+      clearTimeout: (id: number) => globalThis.clearTimeout(id),
+    };
+    vi.stubGlobal('window', timers);
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) => ({
+      ok: true,
+      json: async () => ({ ok: true, sensor: true, rpm: 72 }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const sensor = new BleCadenceSensor();
+    const states: string[] = [];
+    sensor.onState = (state, detail) => states.push(`${state}:${detail}`);
+    sensor.enableLocalBridge();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sensor.usingBridge).toBe(true);
+    expect(sensor.state).toBe('connected');
+    expect(sensor.read()).toBe(72);
+    expect(states.at(-1)).toContain('ローカルブリッジ経由');
+    expect(String(fetchMock.mock.calls[0][0])).toBe('http://127.0.0.1:8765/cadence');
+    sensor.dispose();
+  });
+
   it('disconnect stops reconnection and returns to idle', async () => {
     const { sensor, device } = setup();
     await sensor.startWait();

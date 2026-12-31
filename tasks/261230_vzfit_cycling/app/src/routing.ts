@@ -5,6 +5,7 @@ import {
   hasStartUturn,
   haversine,
   removeTouchAndReturnLoops,
+  routeHasElevation,
   type LonLat,
   type RouteData,
   type TrackPoint,
@@ -12,8 +13,9 @@ import {
 
 export class RoutingError extends Error {}
 
-const FETCH_TIMEOUT_MS = 20000;
+const FETCH_TIMEOUT_MS = 10000;
 const MIN_ROUTE_DISTANCE_M = 5;
+const HEIGHT_CHUNK_POINTS = 2000;
 
 function isAbortError(e: unknown): boolean {
   return e instanceof DOMException && e.name === 'AbortError';
@@ -43,6 +45,7 @@ async function fetchJsonWithTimeout<T>(
   handler: (res: Response) => Promise<T>,
   signal?: AbortSignal,
   timeoutMs = FETCH_TIMEOUT_MS,
+  init?: RequestInit,
 ): Promise<T> {
   const controller = new AbortController();
   const onAbort = () => controller.abort(signal?.reason);
@@ -55,12 +58,150 @@ async function fetchJsonWithTimeout<T>(
     timeoutMs,
   );
   try {
-    const res = await fetch(url, { signal: controller.signal });
+    const res = await fetch(url, { ...init, signal: controller.signal });
     return await handler(res);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
   }
+}
+
+/** Decode Valhalla's polyline6 shape into lon/lat points (precision 1e-6). */
+export function decodePolyline6(shape: string): TrackPoint[] {
+  const out: TrackPoint[] = [];
+  let index = 0;
+  let lat = 0;
+  let lon = 0;
+  const next = (): number | null => {
+    if (index >= shape.length) return null;
+    let result = 0;
+    let shift = 0;
+    let byte = 0;
+    do {
+      if (index >= shape.length) return null;
+      byte = shape.charCodeAt(index++) - 63;
+      if (byte < 0) return null;
+      result += (byte & 0x1f) * 2 ** shift;
+      shift += 5;
+    } while (byte >= 0x20);
+    return result % 2 === 1 ? Math.floor(result / 2) * -1 - 1 : Math.floor(result / 2);
+  };
+  while (index < shape.length) {
+    const dLat = next();
+    if (dLat === null) break;
+    const dLon = next();
+    if (dLon === null) break;
+    lat += dLat;
+    lon += dLon;
+    out.push({ lon: lon / 1e6, lat: lat / 1e6, ele: 0 });
+  }
+  return out;
+}
+
+async function fetchValhallaHeights(
+  points: TrackPoint[],
+  signal?: AbortSignal,
+): Promise<number[] | null> {
+  const heights: number[] = [];
+  for (let start = 0; start < points.length; start += HEIGHT_CHUNK_POINTS) {
+    const chunk = points.slice(start, start + HEIGHT_CHUNK_POINTS);
+    const body = { shape: chunk.map((p) => ({ lat: p.lat, lon: p.lon })) };
+    let json: unknown;
+    try {
+      json = await fetchJsonWithTimeout(
+        ROUTING.valhallaHeightUrl,
+        async (res) => {
+          if (!res.ok) throw new RoutingError(`Valhalla height HTTP ${res.status}`);
+          try {
+            return (await res.json()) as unknown;
+          } catch {
+            throw new RoutingError('Valhalla の標高応答を解釈できません');
+          }
+        },
+        signal,
+        FETCH_TIMEOUT_MS,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      );
+    } catch (e) {
+      if (isAbortError(e)) throw e;
+      return null;
+    }
+    const arr = (json as { height?: unknown }).height;
+    if (!Array.isArray(arr) || arr.length !== chunk.length) return null;
+    for (const h of arr) heights.push(typeof h === 'number' && Number.isFinite(h) ? h : 0);
+  }
+  return heights;
+}
+
+/**
+ * Preferred router: Valhalla bicycle with use_roads=0.9 / use_living_streets=0.1
+ * (prefers wider through-roads and avoids narrow-alley zig-zags). Elevation comes from
+ * Valhalla's height endpoint.
+ */
+export async function fetchValhallaRoute(
+  start: LonLat,
+  end: LonLat,
+  signal?: AbortSignal,
+): Promise<RouteData> {
+  const body = {
+    locations: [
+      { lat: start.lat, lon: start.lon },
+      { lat: end.lat, lon: end.lon },
+    ],
+    costing: 'bicycle',
+    costing_options: {
+      bicycle: {
+        use_roads: ROUTING.valhallaUseRoads,
+        use_living_streets: ROUTING.valhallaUseLivingStreets,
+      },
+    },
+    directions_options: { units: 'kilometers' },
+  };
+  let json: unknown;
+  try {
+    json = await fetchJsonWithTimeout(
+      ROUTING.valhallaUrl,
+      async (res) => {
+        if (!res.ok) throw new RoutingError(`Valhalla HTTP ${res.status}`);
+        try {
+          return (await res.json()) as unknown;
+        } catch {
+          throw new RoutingError('Valhalla の応答を解釈できません');
+        }
+      },
+      signal,
+      FETCH_TIMEOUT_MS,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+    );
+  } catch (e) {
+    if (isAbortError(e)) throw e;
+    if (e instanceof RoutingError) throw e;
+    if (e instanceof DOMException && e.name === 'TimeoutError') {
+      throw new RoutingError('Valhalla が応答しません（タイムアウト）');
+    }
+    throw new RoutingError('Valhalla に接続できません');
+  }
+  const shape = (
+    json as { trip?: { legs?: Array<{ shape?: unknown }> } }
+  ).trip?.legs?.[0]?.shape;
+  if (typeof shape !== 'string' || shape.length === 0) {
+    throw new RoutingError('Valhalla からルートが返りませんでした');
+  }
+  let points = decodePolyline6(shape);
+  if (points.length < 2) throw new RoutingError('Valhalla のルート座標が足りません');
+  const heights = await fetchValhallaHeights(points, signal);
+  if (heights) {
+    points = points.map((p, i) => ({ ...p, ele: heights[i] ?? 0 }));
+  }
+  return buildRoute(points, 'valhalla', 'Valhalla 自転車ルート');
 }
 
 export async function fetchBrouterRoute(
@@ -148,25 +289,43 @@ async function fetchOsrmRoute(start: LonLat, end: LonLat, signal?: AbortSignal):
   return buildRoute(points, 'osrm', 'OSRM 自転車ルート');
 }
 
-/** Try BRouter first; when it is unavailable (403/429/timeout/5xx) fall back to FOSSGIS OSRM bike. */
+/** Try Valhalla first; fall back to BRouter and then FOSSGIS OSRM bike. */
 async function fetchCyclingRoute(
   start: LonLat,
   end: LonLat,
   signal?: AbortSignal,
 ): Promise<RouteData> {
+  const errors: string[] = [];
+  try {
+    return await fetchValhallaRoute(start, end, signal);
+  } catch (e) {
+    if (isAbortError(e)) throw e;
+    errors.push(e instanceof Error ? e.message : 'Valhalla に接続できません');
+  }
   try {
     return await fetchBrouterRoute(start, end, signal);
   } catch (e) {
     if (isAbortError(e)) throw e;
-    const brouterErr = e instanceof Error ? e.message : 'BRouter に接続できません';
-    try {
-      return await fetchOsrmRoute(start, end, signal);
-    } catch (e2) {
-      if (isAbortError(e2)) throw e2;
-      const osrmErr = e2 instanceof Error ? e2.message : 'OSRM に接続できません';
-      throw new RoutingError(`${brouterErr}／${osrmErr}`);
-    }
+    errors.push(e instanceof Error ? e.message : 'BRouter に接続できません');
   }
+  try {
+    return await fetchOsrmRoute(start, end, signal);
+  } catch (e) {
+    if (isAbortError(e)) throw e;
+    errors.push(e instanceof Error ? e.message : 'OSRM に接続できません');
+  }
+  throw new RoutingError(errors.join('／'));
+}
+
+function fallbackNotice(route: RouteData): string | undefined {
+  if (route.source === 'brouter') return 'Valhallaの代わりにBRouterの自転車ルートを表示しています';
+  if (route.source === 'osrm') {
+    return 'Valhalla/BRouterの代わりにOSRMの自転車ルートを表示しています（標高データなし）';
+  }
+  if (route.source === 'valhalla' && !routeHasElevation(route)) {
+    return 'Valhallaの標高データを取得できず、坂なしのコースを表示しています';
+  }
+  return undefined;
 }
 
 /** Last-resort route: a straight line (no elevation, no roads). Requires distinct points. */
@@ -277,20 +436,14 @@ export async function routeBetween(
   // BRouter can leave the road and loop back (one-way/turn detours). Strip such loops first.
   const trimmedFirst = applyEndpointTrim(first);
   first = trimmedFirst.route;
-  const fallbackNote =
-    first.source === 'osrm'
-      ? 'BRouterの代わりにOSRMの自転車ルートを表示しています（標高データなし）'
-      : undefined;
+  const fallbackNote = fallbackNotice(first);
   const trimWarning = [fallbackNote, trimmedFirst.warning].filter(Boolean).join(' / ') || undefined;
 
   if (hasStartUturn(first.points)) {
     const fixed = await tryAdjustStart(start, end, first, signal);
     if (fixed && fixed.route) {
       const trimmedFixed = applyEndpointTrim(fixed.route);
-      const fixedNote =
-        fixed.route.source === 'osrm'
-          ? 'BRouterの代わりにOSRMの自転車ルートを表示しています（標高データなし）'
-          : undefined;
+      const fixedNote = fallbackNotice(fixed.route);
       const warnings = [trimWarning, fixedNote, trimmedFixed.warning, fixed.warning].filter(
         (w): w is string => Boolean(w),
       );
@@ -309,7 +462,7 @@ export async function routeBetween(
 }
 
 interface SeedFeature {
-  properties?: { name?: string; ascent?: number; trackLength?: number };
+  properties?: { name?: string; ascent?: number; trackLength?: number; roundTrip?: boolean };
   geometry?: { coordinates?: unknown };
 }
 
@@ -341,6 +494,11 @@ export async function loadStaticRoute(
   const route = buildRoute(points, source, feature.properties?.name ?? 'シナリオコース');
   const ascend = Number(feature.properties?.ascent);
   if (Number.isFinite(ascend)) route.ascent = ascend;
+  if (feature.properties?.roundTrip === true) {
+    // Intentional round-trip scenario (outbound + different return road): keep the loop.
+    route.roundTrip = true;
+    return route;
+  }
   // Safety net for older baked/hand-edited routes: never show touch-and-return loops.
   const trimmed = removeTouchAndReturnLoops(route);
   return trimmed.loops > 0 ? trimmed.route : route;

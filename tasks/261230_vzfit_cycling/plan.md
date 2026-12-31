@@ -4,10 +4,11 @@
 
 - フロント: Vite + TypeScript + 素の DOM + 極小ストア（購読 + getState/setState）。テストは vitest
 - 地図: MapLibre GL JS + OpenFreeMap（キー不要ベクタタイル）。帰属表示必須。スタイル URL は設定値化
-- ルーティング: BRouter 主（失敗時 FOSSGIS OSRM bike フォールバック）＋大圏直線フォールバック。`src/routing.ts` で抽象化
-  - 主: BRouter `https://brouter.de/brouter`（profile=trekking、標高付き GeoJSON、獲得標高・所要時間つき）
-  - 副: FOSSGIS OSRM `routing.openstreetmap.de/routed-bike` または Valhalla（costing:bicycle）
-  - 非常: 大圏直線補間（500m ごと）。UI に「簡易コース（坂なし）」明示
+- ルーティング: Valhalla bicycle 主（幹線優先）＋BRouter＋FOSSGIS OSRM bike フォールバック＋大圏直線フォールバック。`src/routing.ts` で抽象化
+  - 主: Valhalla `https://valhalla1.openstreetmap.de/route`（costing:bicycle、`use_roads=0.9`・`use_living_streets=0.1`、shape polyline6）＋標高 `/height`
+  - 副: BRouter `https://brouter.de/brouter`（profile=trekking、標高付き GeoJSON）
+  - 副2: FOSSGIS OSRM `routing.openstreetmap.de/routed-bike`（標高なし）
+  - 非常: 大圏直線補間（500m ごと）。UI に「簡易コース（坂なし）」明示。各リクエスト10秒タイムアウト
   - 規約遵守: ユーザー操作時のみ生成、平均10回/分・1req/s 以下、IndexedDB 直近20件キャッシュ、シードコース同梱
 - 標高・勾配: BRouter の標高を 50〜100m 平滑化、前方 50〜100m 平均勾配、±15% クランプ
 - 進行状態: 累積距離 s の1次元のみ。位置・方位・勾配・残距離は Route から関数で導出。固定ステップ 1/30s
@@ -32,7 +33,7 @@
 5. [x] T5 走行シミュレーション本実装（0.5〜1.0人日）— 骨格実装・確認（HUD、標高プロファイル、推定バッジ、モデル説明パネル、追従カメラ pitch 58）
 6. [x] T6 ゴール判定・リザルト・エラー/退避表示（0.25人日）— ゴール→リザルト確認。終了・コース設定復帰・未接続時デモ退避を実装
 7. [ ] T7 実機通し検証と調整（0.25人日）— デモでの通しは確認済み。CAD70 実機 + Web Bluetooth での通し確認待ち
-8. [ ] 任意（P3）: 往復周回、Photon 住所検索、履歴保存、実写ストリートビュー、効果音、3D 建物、3DタウンView（fable52-gta6 / poruruba/openworld_citymap ベース）
+8. [ ] 任意（P3）: Photon 住所検索、履歴保存、実写ストリートビュー、効果音、3D 建物、3DタウンView（fable52-gta6 / poruruba/openworld_citymap ベース）（往復周回は追加18でシナリオ固定コースとして実装済み）
 9. [ ] 任意（Phase 2・根本さん先行共有 2026-12-30）: ゲームパッド操作＋フリーランモード
    - 入力: Gamepad API（標準配列）。左スティック＝交差点での方向指示、Y＝ギアアップ、X＝ギアダウン、B＝ブレーキ（押下中）。キーボード代替も用意
    - フリーラン: 道路グラフ上の現在位置と進行方向を持ち、交差点で左スティックの倒し方向に合う分岐を選び、走りながらコースを延伸する。道路グラフの入手方法（OSM ローカルグラフ / BRouter 都度生成 / Valhalla の分岐指定など）は Phase 2 開始時に検証
@@ -50,9 +51,9 @@ T0 → T1 ───────────┐
 
 ## 実装状況メモ（2026-12-31 レビュー後）
 
-- 実装済み: BRouter 主ルート・20秒タイムアウト・中断・始点Uターン自動調整・行って戻るループ除去（ルート全域の自己戻りループ。BRouter実ルート・シナリオ読み込み・履歴復元・シナリオ生成ツールに適用）・直線フォールバック、シナリオ36本（各距離6本、行って戻るループを除去した経由地ルートを焼き込み、`tools/generate-scenarios.mjs` で再生成可能）、履歴（最大10件、localStorage、容量超過時は古い順に削除）、CAD70 待機/自動再接続/バックオフ、視点3プリセット、ミニ地図、ゲームパッド/↑デモ入力、Screen Wake Lock、maplibre worker の本番ビルド対応、Service Worker＋名古屋地図キャッシュ（Cache Storage）、地図表示のシンプル／情景切替（既定シンプル、実行時 paint/sky/light オーバーレイ、localStorage `vzfit.mapMode.v1`）、走行ナビ（方位＋回転コンパス、現在地の道路名/町名、曲がり角ガイド＋曲がった先の道路名）、走行画面の軽量化（基本27層以外を走行中非表示・背景ぼかし廃止・タイルフィーチャキャッシュ・CSSコンパス・画質 高/標準/軽量 既定=軽量 `vzfit.mapQuality.v1`）、フレームレート安定化（rAF間引き＋MapLibre同期redraw＋fadeDuration0、ミニ地図は簡略レイヤー・DPR1・1秒更新、地名検索のbbox高速化）、BRouter 403/タイムアウト時のFOSSGIS OSRM bikeフォールバック（両方失敗時のみ直線）、「1漕ぎの進み（m/回転）」設定（既定5.6、1.5〜15.0、`vzfit.development.v1`、平坦速度=ケイデンス/60×設定値＋勾配比補正）、勾配の体感（デッドバンド±0.4%＋tanh飽和(基準2.5%)の複合キュー: 地平線シフト±160px相当/pitchは登りのみ最大4°/zoom呼吸/HUD勾配色、τ0.5秒、ライダー矢印は上余白を逆補正。下り速度線は3コマ/秒級の低下を実測したため撤去）、CPU張り付き対策（フレームレート60/30/20/15/10の5段階 既定30、停車中など同一状態ならupdateRideのjumpTo/redraw省略、HUD 5Hz＋差分書き込み、プロファイル更新skip、ミニ地図1秒＋同位置skip）、追加軽量化（神々探索: engine.positionのsキャッシュ、gamepad 50msスロットル、updateRideのpadding同梱＋整数topPad＋数値比較、地名キャッシュの再試行制限＋nameフィルタ、MapコンストラクタpixelRatio・renderWorldCopies/validateStyle/refreshExpiredTiles無効・transition 0ms、innerHeightキャッシュ、rider will-change）、道路の線幅拡大（src/roadwidth.ts: zoom>=18の停止点を全road/bridge/tunnelにallRoads=2を掛け、motorway/trunk/primary×1.7・secondary/tertiary×1.6・link/motorway_link×1.4の階層係数を乗算。rail/route/landuse不変）、CAD70停止時は回転イベント基準の鮮度（回転間隔×2.2を1.0〜2.5s）＋下降τ0.35・惰性τ1.2
-- 未実装（将来または任意）: OSRM/Valhalla 副バックエンド、IndexedDB ルートキャッシュ、速度モデルAの保持、フリーランモード/ギア/ブレーキ、3DタウンView、GitHub Pages 実配信確認
-- テスト: 自動146件（17ファイル）。ble.ts（回転イベント基準タイムアウト含む）・KeyboardCadenceSource（ゲームパッド50msポーリング含む）・scenarios・mapcache・scenery（表示モード保存・上書き定義・SceneryControllerの適用/復元）・guidance（曲がり角抽出・方位・距離表記・activeCue・turnOntoRoad）・location（道路名/町名・フィーチャ抽出・bbox）・quality（画質設定・pixelRatio上限・フレームレート60/30/20/15/10設定・レイヤーカリング判定）・roadwidth（全道路2倍と幹線階層係数、line-width式の拡大）・development（1漕ぎの進み設定・正規化・保存）・model/engine（発展設定の速度モデル・positionキャッシュ・停止時減速）・gradefeel（デッドバンド・飽和強度・地平線オフセット・pitch・zoom）・routing（OSRMフォールバック）・route（行って戻るループ除去）も単体テスト化済み。main.ts DOM配線・minimap・updateRideの同一状態skipはブラウザ模擬検証のみ
+- 実装済み: Valhalla主ルート（bicycle幹線優先・`/height`標高・10秒タイムアウト・中断）→BRouter→OSRM→直線フォールバック、始点Uターン自動調整、行って戻るループ除去（ルート全域の自己戻りループ。BRouter実ルート・シナリオ読み込み・履歴復元・シナリオ生成ツールに適用。`roundTrip: true` の意図した往復・周回は読込・履歴復元で保持）、シナリオ54本（各距離9本=片道6＋往復3。片道は厳選した始点→終点、往復は始点→目的地→別ランドマークの帰り経由地→始点。Valhalla幹線優先＋標高で焼き込み、`tools/generate-scenarios.mjs` で再生成可能）、履歴（最大10件、localStorage、容量超過時は古い順に削除）、CAD70 待機/自動再接続/バックオフ、視点3プリセット、ミニ地図、ゲームパッド/↑デモ入力、Screen Wake Lock、maplibre worker の本番ビルド対応、Service Worker＋名古屋地図キャッシュ（Cache Storage）、地図表示のシンプル／情景切替（既定シンプル、実行時 paint/sky/light オーバーレイ、localStorage `vzfit.mapMode.v1`）、走行ナビ（方位＋回転コンパス、現在地の道路名/町名、曲がり角ガイド＋曲がった先の道路名）、走行画面の軽量化（基本27層以外を走行中非表示・背景ぼかし廃止・タイルフィーチャキャッシュ・CSSコンパス・画質 高/標準/軽量 既定=軽量 `vzfit.mapQuality.v1`）、フレームレート安定化（rAF間引き＋MapLibre同期redraw＋fadeDuration0、ミニ地図は簡略レイヤー・DPR1・1秒更新、地名検索のbbox高速化）、BRouter 403/タイムアウト時のFOSSGIS OSRM bikeフォールバック（両方失敗時のみ直線）、「1漕ぎの進み（m/回転）」設定（既定5.6、1.5〜15.0、`vzfit.development.v1`、平坦速度=ケイデンス/60×設定値＋勾配比補正）、勾配の体感（デッドバンド±0.4%＋tanh飽和(基準2.5%)の複合キュー: 地平線シフト±160px相当/pitchは登りのみ最大4°/zoom呼吸/HUD勾配色、τ0.5秒、ライダー矢印は上余白を逆補正。下り速度線は3コマ/秒級の低下を実測したため撤去）、CPU張り付き対策（フレームレート60/30/20/15/10の5段階 既定30、停車中など同一状態ならupdateRideのjumpTo/redraw省略、HUD 5Hz＋差分書き込み、プロファイル更新skip、ミニ地図1秒＋同位置skip）、追加軽量化（神々探索: engine.positionのsキャッシュ、gamepad 50msスロットル、updateRideのpadding同梱＋整数topPad＋数値比較、地名キャッシュの再試行制限＋nameフィルタ、MapコンストラクタpixelRatio・renderWorldCopies/validateStyle/refreshExpiredTiles無効・transition 0ms、innerHeightキャッシュ、rider will-change）、道路の線幅拡大（src/roadwidth.ts: zoom>=18の停止点を全road/bridge/tunnelにallRoads=2を掛け、motorway/trunk/primary×1.7・secondary/tertiary×1.6・link/motorway_link×1.4の階層係数を乗算。rail/route/landuse不変）、CAD70停止時は回転イベント基準の鮮度（回転間隔×2.2を1.0〜2.5s）＋下降τ0.35・惰性τ1.2、CAD70リロード自動再接続の任意ローカルブリッジ（tools/cad70_bridge.py、127.0.0.1:8765/cadenceを0.8秒ポーリング。未起動の初回probe失敗後は停止し、一度使用したらlocalStorage `vzfit.bridge.v1` を記憶して2秒間隔で再試行。ブリッジが無ければWeb Bluetoothへフォールバック）、Valhalla bicycle幹線優先ルート＋/height標高（フォールバックBRouter→OSRM→直線、各10秒）、シナリオ54本（各距離9本=片道6＋往復3）。片道36本は厳選ペア（同距離12ランドマーク重複なし）、往復18本は別ランドマーク経由の周回で `roundTrip: true` を保持（同距離21ランドマーク重複なし、全体4.49〜51.71km・目標±15%以内）
+- 未実装（将来または任意）: IndexedDB ルートキャッシュ、速度モデルAの保持、フリーランモード/ギア/ブレーキ、3DタウンView、GitHub Pages 実配信確認
+- テスト: 自動153件（17ファイル）。ble.ts（回転イベント基準タイムアウト・ローカルブリッジ検出含む）・KeyboardCadenceSource（ゲームパッド50msポーリング含む）・scenarios（各距離9本=片道6＋往復3・同距離21ランドマーク重複なし・全54本固有・長さ±15%）・history（往復 roundTrip の保存/復元）・mapcache・scenery（表示モード保存・上書き定義・SceneryControllerの適用/復元）・guidance（曲がり角抽出・方位・距離表記・activeCue・turnOntoRoad）・location（道路名/町名・フィーチャ抽出・bbox）・quality（画質設定・pixelRatio上限・フレームレート60/30/20/15/10設定・レイヤーカリング判定）・roadwidth（全道路2倍と幹線階層係数、line-width式の拡大）・development（1漕ぎの進み設定・正規化・保存）・model/engine（発展設定の速度モデル・positionキャッシュ・停止時減速）・gradefeel（デッドバンド・飽和強度・地平線オフセット・pitch・zoom）・routing（Valhalla polyline6/標高/幹線設定/BRouter・OSRMフォールバック/タイムアウト・roundTrip保持）・route（行って戻るループ除去）も単体テスト化済み。main.ts DOM配線・minimap・updateRideの同一状態skipはブラウザ模擬検証のみ
 
 ## リスク
 

@@ -160,6 +160,7 @@ type Screen = 'setup' | 'ride' | 'result';
 type SourceLabel = Record<RouteData['source'], string>;
 
 const SOURCE_LABEL: SourceLabel = {
+  valhalla: 'Valhalla',
   brouter: 'BRouter',
   osrm: 'OSRM',
   seed: 'サンプル',
@@ -460,6 +461,7 @@ const mapView = new MapView(
 );
 const minimap = new MiniMap($('minimap'), $('minimap-map'));
 const sensor = new BleCadenceSensor();
+sensor.enableLocalBridge();
 const wakeLock = new ScreenWakeLock();
 let mapCaching = false;
 
@@ -1222,7 +1224,9 @@ function updatePadStatus(): void {
       hint =
         rpm > 0
           ? `CAD70 実測: ケイデンス ${rpm} rpm`
-          : 'CAD70 接続済み: ペダルを回すとケイデンスが入ります';
+          : sensor.usingBridge
+            ? sensor.detail
+            : 'CAD70 接続済み: ペダルを回すとケイデンスが入ります';
     } else if (sensor.state === 'connecting') {
       hint = 'CAD70 再接続待機中: ペダルを回して起こして';
     } else if (rideBleNotice) {
@@ -1289,6 +1293,10 @@ function frame(now: number): void {
 
 function refreshRideBleButton(): void {
   const btn = els.btnRideBle;
+  if (sensor.usingBridge) {
+    btn.classList.add('hidden');
+    return;
+  }
   const relevant =
     sensor.connected || sensor.state === 'connecting' || sensor.hasRememberedDevice;
   btn.classList.toggle('hidden', !relevant);
@@ -1301,7 +1309,7 @@ function refreshRideBleButton(): void {
 function updateRideSourceDisplay(): void {
   if (screen !== 'ride') return;
   if (sensor.connected) {
-    els.rideSource.textContent = 'CAD70 接続中';
+    els.rideSource.textContent = sensor.usingBridge ? 'CAD70 接続中（ブリッジ）' : 'CAD70 接続中';
     els.rideSource.dataset.state = 'connected';
   } else if (sensor.state === 'connecting') {
     els.rideSource.textContent = 'CAD70 再接続待機中...';
@@ -1327,9 +1335,14 @@ function syncBlePanels(): void {
 sensor.onState = (state: SensorState, detail: string) => {
   els.bleStatus.textContent = detail;
   els.bleStatus.dataset.state = state;
-  els.btnConnect.textContent =
-    state === 'connected' ? 'CAD70を切断' : state === 'connecting' ? '待機中...' : 'CAD70を接続';
-  els.btnConnect.disabled = state === 'connecting';
+  els.btnConnect.textContent = sensor.usingBridge
+    ? 'ローカルブリッジ使用中'
+    : state === 'connected'
+      ? 'CAD70を切断'
+      : state === 'connecting'
+        ? '待機中...'
+        : 'CAD70を接続';
+  els.btnConnect.disabled = state === 'connecting' || sensor.usingBridge;
   if (state === 'connected' || state === 'connecting') rideBleNotice = null;
   syncBlePanels();
   refreshRideBleButton();
@@ -1337,6 +1350,7 @@ sensor.onState = (state: SensorState, detail: string) => {
 };
 
 els.btnRideBle.addEventListener('click', () => {
+  if (sensor.usingBridge) return;
   if (sensor.connected) {
     sensor.disconnect();
     return;
@@ -1368,6 +1382,7 @@ els.btnClear.addEventListener('click', () => {
 });
 
 els.btnConnect.addEventListener('click', () => {
+  if (sensor.usingBridge) return;
   if (sensor.connected) {
     sensor.disconnect();
     return;

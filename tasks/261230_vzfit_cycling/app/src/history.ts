@@ -10,6 +10,8 @@ export interface HistoryEntry {
   source: RouteSource;
   ascent: number;
   points: TrackPoint[];
+  /** Intentional round-trip loop: do not trim the start/end loop on restore. */
+  roundTrip?: boolean;
 }
 
 export interface HistoryInput {
@@ -35,6 +37,7 @@ export function toHistoryEntry(input: HistoryInput, now = Date.now()): HistoryEn
     name: route.name,
     source: route.source,
     ascent: route.ascent,
+    ...(route.roundTrip ? { roundTrip: true } : {}),
     points: route.points.map((p) => ({
       lon: Number(p.lon.toFixed(6)),
       lat: Number(p.lat.toFixed(6)),
@@ -70,7 +73,14 @@ function isLonLat(v: unknown): v is LonLat {
 }
 
 function isRouteSource(v: unknown): v is RouteSource {
-  return v === 'brouter' || v === 'osrm' || v === 'seed' || v === 'scenario' || v === 'fallback';
+  return (
+    v === 'valhalla' ||
+    v === 'brouter' ||
+    v === 'osrm' ||
+    v === 'seed' ||
+    v === 'scenario' ||
+    v === 'fallback'
+  );
 }
 
 export function parseHistory(raw: string | null): HistoryEntry[] {
@@ -112,6 +122,7 @@ export function parseHistory(raw: string | null): HistoryEntry[] {
         name: e.name,
         source: e.source,
         ascent: e.ascent,
+        ...(e.roundTrip === true ? { roundTrip: true } : {}),
         points,
       });
     }
@@ -124,6 +135,10 @@ export function parseHistory(raw: string | null): HistoryEntry[] {
 export function entryToRoute(entry: HistoryEntry): RouteData {
   const route = buildRoute(entry.points, entry.source, entry.name);
   route.ascent = entry.ascent;
+  if (entry.roundTrip) {
+    route.roundTrip = true;
+    return route;
+  }
   const trimmed = removeTouchAndReturnLoops(route);
   return trimmed.loops > 0 ? trimmed.route : route;
 }

@@ -65,6 +65,9 @@
 
 | 2026-12-31 | 根本さん「各道をそれぞれ2倍ずつできる？」: ROAD_WIDTH_SCALE.allRoads=2を追加し、road/bridge/tunnelの全line-width（rail除く）に追加13の階層係数と乗算して適用（roadWidthFactor）。最終(z20): motorway/trunk/primary 61.2px/casing74.8、secondary/tertiary 41.6/54.4、link/motorway_link 32.2/42、minor 36/40、service_track15、bridge_street36、path等も2倍。route線4.5px・rail不変。roadwidth.testを全道路2倍対応に更新（5件）し146件/17ファイル | typecheck・テスト146件・build PASS、コードヘルス5/5 PASS。dev実測: trunk61.2・casing74.8、secondary41.6・54.4、link32.2・42、minor36・casing40、service15、bridge_street36、rail2不変、route-line4.5不変、新規コンソールエラー0 |
 
+| 2026-12-31 | 根本さん「ブラウザをリロードしたら毎回CAD70を登録しないとつかえない」「ルートが狭い道・ターンが多い」「シナリオ適当すぎ（5kmの笠覆寺・10kmの鶴舞公園）」: (1) CAD70再接続を任意ローカルブリッジで解決（tools/cad70_bridge.py: bleakでCAD70自動スキャン・接続し127.0.0.1:8765/cadenceでRPM公開、tools/cad70_bridge.bat同梱。ble.tsが0.8秒間隔で検出して自動使用し、未起動時はWeb Bluetoothへフォールバック。getDevicesはブラウザ通常設定でundefinedと確認） (2) ルーティング主をValhalla bicycle（use_roads=0.9・use_living_streets=0.1）＋/height標高に変更。フォールバックValhalla→BRouter→OSRM→直線、各10秒。RouteSource/履歴/ラベルにvalhalla追加。実測 名古屋駅→鶴舞公園: OSRM 15ターン・Valhalla既定11・use_roads0.9 8 (3) シナリオ36本を厳選した始点→終点ペアに刷新（同距離12ランドマーク重複なし、全36ペア固有、Valhalla幹線優先＋標高で生成、tools/generate-scenarios.mjs更新）。実測4.13〜51.71km、獲得標高59〜898m | typecheck・テスト151件（17ファイル）・build PASS、コードヘルス5/5 PASS。dev実測: ブリッジ起動時は「ローカルブリッジ待機中…」・ボタン「ローカルブリッジ使用中」disabled、未起動時は「未接続」・「CAD70を接続」有効。routeBetween（田辺通→鶴舞公園）source=valhalla・5.402km・獲得標高60m・2.2秒・警告/エラーなし。シナリオ一覧5kmは6本が別ランドマーク（名古屋国際会議場→名古屋港水族館 4.1km、久屋大通公園→覚王山 4.7km等）、新規例外エラー0（ブリッジ未起動の初回probeでfetch失敗のネットワークエラーが1件・既知・README記載）。Python py_compile PASS、ブリッジHTTP /cadence 応答確認。実機CAD70でのブリッジ接続は未確認 |
+| 2026-12-31 | Hayato最終ゲート（追加15〜17）WARN指摘対応＋根本さん「シナリオ、行きしかないが、帰りもあってもいいと思う。（同じ道の逆走であるひつようもない）」: (1) 05_1が4.13km（5kmの-17.4%）で±15%主張と矛盾していたため名城公園→鶴舞公園 5.14kmへ差し替え、scenarios.testの距離許容を `Math.max(0.9, km*0.15)` から `km*0.15` に締めた (2) 往復・周回18本を追加（各距離3本、計54本）。LOOP_DEFSを新設し、始点→目的地→別ランドマークの帰り経由地→始点の4地点をValhalla（幹線優先）に渡して生成。帰りは別の道を通り同じ道の逆走ではない。実測往復は4.49〜46.24km、全体4.49〜51.71kmで全54本目標±15%以内、獲得標高59〜898m (3) 焼き込みJSONとscenarios.tsに `roundTrip: true` と viaNames=[目的地, 帰り経由地] を付与し、loadStaticRoute・history（toHistoryEntry/parseHistory/entryToRoute）が roundTrip の意図した周回をループ除去せず保持（RouteData/HistoryEntryにroundTrip追加） (4) ブリッジ未起動時のfetch失敗ログ対策: 初回probe失敗でポーリング停止、一度使用したらlocalStorage `vzfit.bridge.v1=1` を記憶して2秒間隔で再試行。cad70_bridge.pyのスキャンログを30秒に1回へ間引き、OPTIONS 204のbody除去 (5) README既知制限・ブリッジ優先則・シナリオ説明・非スコープを更新 | 生成: 54本（片道36＋往復18）、全コース目標±15%以内、往復JSONのroundTrip/startName=endName/viaNames2件/同距離21ランドマーク重複なしを機械確認。typecheck・テスト153件（17ファイル、scenarios 54本/±15%/21ランドマーク、history往復復元、routing roundTrip保持を追加）・build PASS、コードヘルス5/5 PASS、py_compile PASS。`roundTrip` の意図した周回（例: 5km桜山→御器所→名古屋市博物館→桜山）はループ除去を通さず全体を保持 |
+
 ### 招集記録
 
 - Hermes: 未知の外部 API（Web Bluetooth、公開ルーティング、地図タイル、ストリートビュー）の事実確認が必要
@@ -82,6 +85,8 @@
 - 2026-12-31 軽量化探索（神々）: Artemis（検証計画）・Gaia（設計案）・Hermes（MapLibre 6.23.1仕様・LOD/pixelRatio/overzoom調査）・Daedalus（コードホットパス・実装案）を招集。Kaiが4神の出力を統合し、Athenaは不招集（統合経路が単一・Kaiが直接統合）。Metis実装レビュー・Hayato最終ゲートを実施
 - 2026-12-31 CAD70停止時減速の修正12: 小規模なバグ修正（既存BLE/エンジンの状態判定と定数）で、実機報告とfake CSC通知テストで原因・修正が明確なため6神・Metisは不招集、Hayato最終ゲートで確認
 - 2026-12-31 幹線道路の線幅拡大（追加13）: 線幅式の純粋変換のみの小規模変更で、既存線幅の数値と対象レイヤは実データ確認済みのため6神・Metisは不招集、Hayato最終ゲートで確認
+- 2026-12-31 追加15〜17（ローカルブリッジ・Valhallaルーティング・シナリオ刷新）: 実測・API疎通・ブラウザ確認で原因と効果が明確な修正＋データ再生成。6神・Metisは不招集（Hermesの既存調査済みValhalla/OSRM/Web Bluetooth仕様の範囲内、外部APIの新規仕様確認はnode実測で実施）、Hayato最終ゲートで確認
+- 2026-12-31 追加18（往復・周回シナリオ）＋ゲート指摘対応: 既存のValhalla生成・loop除去・履歴復元の小規模拡張とデータ再生成で、往復ルートの重複率・距離・標高はnode実測で確認できるため6神・Metisは不招集、Hayato最終ゲートで確認
 - 2026-12-31 各道路2倍（追加14）: allRoads=2の定数追加とroadWidthFactorの対象拡張のみ（線幅式変換は共通）。小規模変更のため6神・Metisは不招集、Hayato最終ゲートで確認
 
 ### 技術疎通メモ（Hermes）
@@ -92,10 +97,10 @@
 
 ## 自己検証（80%とは brief.md 成功基準の必須項目に対するテスト/手動確認の通過率）
 
-- 必須項目数: 6 / 通過数: 5 / 通過率: 83%（未確認は必須1の CAD70 実機のみ）。追加要望「シンプル／情景の切替」「走行ガイド（現在地・方位・交差点）」「走行画面の軽量化」「フレームレート安定化（30fps）」「タッチして戻るループ除去」「シナリオ再生成」「OSRMフォールバック」「1漕ぎの進み設定」「勾配の体感（地平線表現を複合キューに拡張）」「CPU張り付き対策（60/30/20/15/10fps・同一フレームredraw省略・HUD5Hz）」「追加軽量化（神々探索: positionキャッシュ・gamepad50ms・padding jumpTo同梱・Map設定・地名キャッシュ制限）」「CAD70停止時の速度低下（回転イベント基準タイムアウト・下降τ0.35・惰性τ1.2）」「幹線道路の線幅拡大」「各道路2倍（追加14）」は確認済み → 全20項目中19通過（95%）
+- 必須項目数: 6 / 通過数: 5 / 通過率: 83%（未確認は必須1の CAD70 実機のみ）。追加要望「シンプル／情景の切替」「走行ガイド（現在地・方位・交差点）」「走行画面の軽量化」「フレームレート安定化（30fps）」「タッチして戻るループ除去」「シナリオ再生成」「OSRMフォールバック」「1漕ぎの進み設定」「勾配の体感（地平線表現を複合キューに拡張）」「CPU張り付き対策（60/30/20/15/10fps・同一フレームredraw省略・HUD5Hz）」「追加軽量化（神々探索: positionキャッシュ・gamepad50ms・padding jumpTo同梱・Map設定・地名キャッシュ制限）」「CAD70停止時の速度低下（回転イベント基準タイムアウト・下降τ0.35・惰性τ1.2）」「幹線道路の線幅拡大」「各道路2倍（追加14）」「CAD70リロード自動再接続（ローカルブリッジ）」「Valhalla幹線優先ルーティング」「シナリオ刷新（同距離12ランドマーク重複なし）」「往復・周回シナリオ（各距離3本・別ランドマーク経由・roundTrip保持）」は確認済み → 全24項目中23通過（96%）。ブリッジ実機接続と実機停止時減速の再確認は未確認のまま
 - 検証方法:
   - 成功基準1（CAD70 BLE ±5rpm・2.5秒0rpm・再接続・逆回転記録）: 未確認。接続UI・CSCパーサ・ユニットテスト（csc.test.ts・ble.test.ts）は実装済み。実機確認待ち
-  - 成功基準2（始点終点→ルート10秒以内・フォールバック）: BRouter 生成・描画・20秒タイムアウト→直線フォールバックをブラウザ確認済み。シナリオ36本は焼き込み読込
+  - 成功基準2（始点終点→ルート10秒以内・フォールバック）: Valhalla主（10秒）→BRouter→OSRM→直線のフォールバックを実装・テスト、ブラウザでValhalla実ルート取得を確認済み。シナリオ54本は焼き込み読込
   - 成功基準3（漕ぐと進む・止まる・60rpm 20〜28km/h・ゴールでリザルト）: model.test.ts（60rpm≒25.9km/h、5%登り100rpm≒14.4km/h）、engine.test.ts（加速・惰性停止・ゴール）、ブラウザでデモ走行 90rpm→23.7km/h→ゴール→リザルト確認
   - 成功基準4（HUD・推定バッジ・モデル説明パネル）: ブラウザで HUD 数値更新・推定バッジ・モデル説明トグル確認
   - 成功基準5（APIキー・課金・バックエンドなし・localhost動作・デモ退避）: ブラウザで localhost / 本番preview 動作確認。未接続時はデモ走行に退避
@@ -113,7 +118,11 @@
   - 修正12（CAD70実機報告: 停止しても速度が落ちない）: ble.test のタイムアウトテストを回転イベント基準（回転間隔1秒→2.1秒で60rpm維持、2.3秒で0）に更新し、同回転数の通知を5回受け続けても0rpm・再回転で復帰するテストを追加。engine.test に90rpmから3秒停止でケイデンス<1・速度<開始の30%を追加（141件）。ブラウザ確認はプレビュー再読込後に実機CAD70で根本さん確認待ち（ロジックはfake CSC通知とfake timerで検証）
   - 追加要件13（幹線道路の線幅拡大）: roadwidth.test 4件（対象レイヤ判定: road/bridge/tunnelのmotorway/trunk/primary/trunk_primary_casing・secondary/tertiary・link/motorway_linkとcasing、minor/service/path/route/buildingは対象外、line-width式のzoom>=18停止点のみ×1.7、非対応式・不正係数はundefined）。dev実測: rideでroad_trunk_primaryの最終停止点30.6・casing37.4、road_secondary_tertiary20.8、road_link16.1、road_minor18不変、route-line4.5不変、新規コンソールエラー0。145件（17ファイル）
   - 追加要件14（各道路2倍）: roadwidth.testを5件に更新（全road/bridge/tunnelにallRoads=2、幹線は×2×1.7=3.4・×2×1.6=3.2・×2×1.4=2.8、minor/service/path/bridge_street/tunnel_minor=2、rail・route-line・building-3dは対象外、式のzoom>=18拡大3.4倍、無効入力undefined）。dev実測: trunk61.2/casing74.8、secondary41.6/54.4、link32.2/42、minor36/40、service15、bridge_street36、rail2不変、route-line4.5不変、新規エラー0。146件（17ファイル）
-  - 自動テスト: 146件 PASS（17ファイル）、typecheck PASS、build PASS、code_health_check 5/5 PASS
+  - 追加要件15（CAD70リロード自動再接続）: ble.testにローカルブリッジ検出テスト追加（fetch成功でusingBridge=true・state=connected・read=72rpm・URL=127.0.0.1:8765/cadence）。ブラウザdevでブリッジ起動時は「ローカルブリッジ待機中: ペダルを回して CAD70 を起こして」・ボタン「ローカルブリッジ使用中」disabled、未起動時は「未接続」・「CAD70を接続」有効を確認。Python py_compile PASS、HTTP /cadence 応答 `{"ok": true, "sensor": false, "rpm": 0.0}`。CAD70実機ブリッジ接続は未確認
+  - 追加要件16（Valhalla幹線優先ルーティング）: routing.test 14件（polyline6往復、Valhalla costing/use_roads0.9/use_living_streets0.1、/height標高付与、標高失敗時警告、Uターン自動調整・ループ除去、BRouter/OSRM/直線フォールバック、10秒×3タイムアウト、abort伝播）。ブラウザdevでrouteBetween（田辺通→鶴舞公園）source=valhalla・5.402km・獲得標高60m・2.2秒。ネット実測: 名古屋駅→鶴舞公園でOSRM15ターン・Valhalla既定11ターン・use_roads0.9 8ターン
+  - 追加要件17（シナリオ刷新・片道）: tools/generate-scenarios.mjsを厳選36ペア＋Valhalla幹線優先＋/height標高に更新して再生成。05_1を名城公園→鶴舞公園 5.14kmへ差し替え。片道36本は5km 4.69–5.62、10km 9.53–10.77、20km 20.21–22.45、30km 28.17–30.99、40km 37.89–41.71、50km 48.13–51.71km（各目標±15%以内）、獲得標高59–898m。scenarios.testを更新し同距離12ランドマーク重複なし・全36ペア固有・start≠end・距離±15%厳密（絶対0.9km許容を撤去）を検証。ブラウザdevで5km一覧が別ペア6本（名城公園→鶴舞公園、久屋大通公園→覚王山、ノリタケの森→平和公園、ガーデンふ頭→笠覆寺、多治見→土岐、定光寺→高蔵寺）を表示
+  - 追加要件18（往復・周回シナリオ）: 各距離に往復3本を追加し計54本（片道6＋往復3）。LOOP_DEFSは始点→目的地→別ランドマークの帰り経由地→始点の4地点をValhallaで生成し、帰りは別経路（同じ道の逆走ではない）。例: 5kmは桜山→御器所→名古屋市博物館→桜山 5.38km、瑞穂公園→山崎川→新瑞橋→瑞穂公園 4.69km、熱田神宮→白鳥庭園→名古屋国際会議場→熱田神宮 4.49km。往復18本は4.49〜46.24km、全体は4.49〜51.71kmで全54本目標±15%以内。JSONにroundTrip/viaNames2件、scenarios.tsにroundTripを付与。scenarios.test 4件（54本・各距離9本=片道6+往復3、±15%、同距離21ランドマーク重複・全ペア/全往復固有、矢印表記）、routing.test roundTrip保持1件、history.test往復の保存/復元1件を追加。ブラウザpreview（最新ビルド index-JPTNFSyq.js）で5km一覧9本（片道6＋往復3）を表示、05_7「桜山・御器所・名古屋市博物館 往復さんぽ」読込で「距離 5.38 km ／ 獲得標高 82 m」（ループ除去で短縮されず全周回を保持）、開始で残り5.38km、↑デモ入力2.5秒で速度15.2km/h・ケイデンス88rpm・距離0.01km進行、終了でプレビュー復帰、新規例外エラー0（既知のブリッジ未起動初回probeのネットワークエラーが1回・このタブは再読込2回分で累積2）
+  - 自動テスト: 153件 PASS（17ファイル）、typecheck PASS、build PASS、code_health_check 5/5 PASS
   - 未完: CAD70 実機での通し検証（T1/T7、停止時減速の実機再確認を含む）
 
 ## Hayatoゲート結果（4点バイナリ判定）
@@ -128,6 +137,7 @@
 - 二巡目後チェック（2026-12-31）: 1.宣言と実体=一致（usingBle全削除・sensor.connected直読み、タイムアウト20s+Abort、5m拒否、TAP_TIMEOUT_MAX_MS=4500、CAM_LIMITS一本化、attach失敗リスナー解除/onDisconnectedガード、テスト48件PASS・tsc/build PASS、commit 5a3438b/f85d16fとdiff一致）。2.致命傷なし。ただし最大の穴は ble.ts（約185行修正）の自動テストが0件で模擬BLE手動1回が唯一の根拠。3.手続き=1巡目→修正→ブラウザ実測→2巡目→回帰修正の順が追跡可能。4.完了宣言=無条件完了は不可、「ソフトウェア完了・実機検証待ち」の条件付き完了まで
 - 判定: WARN（コード品質はPASS相当、残る判定条件は実機CAD70＋ゲームパッド＋ble.ts自動テスト）
 - 2026-12-31 情景版切替の最終ゲート: WARN（BLOCKなし）。1.仕様逸脱=PASS（既定simple不変・両パネル切替・localStorage・走行中非破壊・元paint/sky/light復元・ミニ地図simple固定・テスト77件）。2.致命傷=PASS。3.手続き=PASS（ただし自己検証欄が旧状態）。4.軌跡=WARN（briefの情景行が2行重複、自己検証欄が旧状態）。指摘対応: briefの重複行を1行に統合し、自己検証を追加要件込みで更新。あわせてMetisレビューのP1/P2（SceneryController切出し＋往復テスト、部分light/sky復元、skip警告、aria-pressed、式テスト強化）を反映し、77件PASS・ブラウザ再検証済み
+- 2026-12-31 追加15〜18（ローカルブリッジ・Valhallaルーティング・シナリオ刷新・往復周回）の最終ゲート: PASS（BLOCK/WARNなし）。1.仕様逸脱=PASS（前回指摘3点解消: 05_1を名城公園→鶴舞公園5.135kmへ差し替え、scenarios.testの許容をkm×0.15に厳密化、READMEブリッジ既知事項を初回probe1行/記憶後2秒再試行/ブリッジ優先に更新。cad70_bridge.pyはOPTIONS 204 bodyなし・スキャンログ30秒間引き。追加18のbrief・判断表・非スコープ・plan・log・招集記録が整合。54本/JSON54ファイル/scenarios.tsとJSONのtitle・start・end・km・roundTrip・trackLength一致、全54本±15%以内、片道4.69〜51.71km・往復4.49〜46.24km、同距離21ランドマーク重複0）。2.致命傷=PASS（roundTripの読込・履歴保持とテスト、生成ツールの4地点legs結合・viaNames・往復説明、ブリッジの初回失敗停止/記憶後2秒/成功0.8秒/dispose、localStorage例外catch、BLEフォールバック維持）。3.手続き=PASS（招集記録・自己検証・ドキュメント整合、未追跡の新規18 JSONとcad70_bridge.py/.batをコミット対象に含める）。4.軌跡=PASS（±15%矛盾解消、数値一致、過大宣言なし）。実機CAD70のブリッジ接続と停止時減速の再確認は未確認として明記済み
 - 2026-12-31 走行画面の軽量化の最終ゲート: WARN（BLOCKなし）。1.仕様逸脱=WARN（軽微）: briefの「走行終了で復元」は実際は設定画面へ戻る(leaveRide)時のみで、result画面では57層非表示のまま → briefを「設定画面へ戻ると復元」に統一。2.致命傷=PASS。3.手続き=PASS。4.軌跡=WARN: 「Hayatoゲート結果」の未判定（実装前）チェックが残置 → 最新結果（PASS）に更新。性能修正のためMetisは不招集（CPUプロファイルと実測で原因特定・検証済み）
 - 2026-12-31 走行ガイドの最終ゲート: WARN（BLOCKなし）。指摘3点: (1) brief成功基準の「接近で強調」が未実装 → 20m以内で `.ride-guide.approach`（枠・文字をアクセント強調）を追加しブラウザで確認 (2) brief判断表の閾値35°と実装40°の不一致 → 40°に統一 (3) 情景版の完了チェックが[ ]に戻っていた → [x]に復元。その後MetisレビューP1/P2（階段交差点の2件保持、locateRoad・リトライ上限・ネガティブキャッシュ、道路名25m、コンパス毎フレーム、aria-live分離、狭幅対応、haversine一本化、抽出テスト）を反映し106件PASS・ブラウザ再確認済み
 

@@ -68,9 +68,92 @@ export class BleCadenceSensor implements CadenceSource {
   private autoReconnect = false;
   private loopToken = 0;
   private remembered: RememberedDevice | null = readRememberedDevice();
+  private bridgeEnabled = false;
+  private bridgeActive = false;
+  private bridgeDisposed = false;
+  private bridgeTimer: number | null = null;
+  private bridgeRpm = 0;
+  private bridgeOwnsState = false;
+  private bridgeUrl = 'http://127.0.0.1:8765/cadence';
+  private bridgeRetryAllowed = false;
 
   get connected(): boolean {
     return this.state === 'connected';
+  }
+
+  get usingBridge(): boolean {
+    return this.bridgeActive;
+  }
+
+  /**
+   * Poll the optional local bridge (tools/cad70_bridge.py). A running bridge keeps the BLE
+   * connection itself, so the app reconnects automatically after reloads without a chooser.
+   */
+  enableLocalBridge(port = 8765): void {
+    if (this.bridgeEnabled) return;
+    this.bridgeEnabled = true;
+    this.bridgeDisposed = false;
+    this.bridgeUrl = `http://127.0.0.1:${port}/cadence`;
+    try {
+      this.bridgeRetryAllowed = window.localStorage.getItem('vzfit.bridge.v1') === '1';
+    } catch {
+      this.bridgeRetryAllowed = false;
+    }
+    const poll = async (): Promise<void> => {
+      if (this.bridgeDisposed) return;
+      const ok = await this.pollLocalBridge();
+      if (this.bridgeDisposed) return;
+      if (ok) {
+        this.bridgeRetryAllowed = true;
+        try {
+          window.localStorage.setItem('vzfit.bridge.v1', '1');
+        } catch {
+          /* ignore storage errors */
+        }
+        this.bridgeTimer = window.setTimeout(() => void poll(), 800);
+      } else if (this.bridgeRetryAllowed) {
+        // The bridge was used before but is currently down: keep retrying slowly.
+        this.bridgeTimer = window.setTimeout(() => void poll(), 2000);
+      }
+      // First-ever probe failed and no bridge was seen before: stop (avoid noisy errors).
+    };
+    void poll();
+  }
+
+  private async pollLocalBridge(): Promise<boolean> {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 400);
+    try {
+      const res = await fetch(this.bridgeUrl, { cache: 'no-store', signal: controller.signal });
+      if (!res.ok) throw new Error('bridge');
+      const data = (await res.json()) as { rpm?: unknown; sensor?: unknown };
+      const rpm = Number(data.rpm);
+      this.bridgeRpm = Number.isFinite(rpm) ? Math.max(0, Math.min(240, rpm)) : 0;
+      const sensorOk = data.sensor === true;
+      const detail = sensorOk
+        ? 'ローカルブリッジ経由: CAD70 接続中（ペダルを回すとケイデンスが入る）'
+        : 'ローカルブリッジ待機中: ペダルを回して CAD70 を起こして';
+      if (!this.bridgeActive) {
+        this.bridgeActive = true;
+        this.bridgeOwnsState = true;
+        this.setState('connected', detail);
+      } else if (this.bridgeOwnsState && (this.state !== 'connected' || this.detail !== detail)) {
+        this.setState('connected', detail);
+      }
+      return true;
+    } catch {
+      if (this.bridgeActive) {
+        this.bridgeActive = false;
+        this.bridgeRpm = 0;
+        if (this.bridgeOwnsState) {
+          this.bridgeOwnsState = false;
+          if (!this.characteristic) this.setState('idle', '未接続（初回はデバイス選択が必要）');
+        }
+      }
+      return false;
+    } finally {
+      window.clearTimeout(timer);
+    }
   }
 
   get rememberedName(): string {
@@ -118,6 +201,7 @@ export class BleCadenceSensor implements CadenceSource {
    * - 'unsupported': Web Bluetooth unavailable.
    */
   async startWait(): Promise<'waiting' | 'pair' | 'unsupported'> {
+    if (this.bridgeActive) return 'waiting';
     if (typeof navigator.bluetooth === 'undefined') {
       this.setState('error', 'このブラウザはWeb Bluetooth非対応です（Chrome/Edge推奨）');
       return 'unsupported';
@@ -141,6 +225,7 @@ export class BleCadenceSensor implements CadenceSource {
 
   /** First-time pairing / explicit re-pair via the browser's device chooser. */
   async connect(): Promise<void> {
+    if (this.bridgeActive) return;
     if (typeof navigator.bluetooth === 'undefined') {
       this.setState('error', 'このブラウザはWeb Bluetooth非対応です（Chrome/Edge推奨）');
       return;
@@ -335,6 +420,7 @@ export class BleCadenceSensor implements CadenceSource {
   };
 
   read(): number {
+    if (this.bridgeActive) return this.bridgeRpm;
     if (this.state !== 'connected') return 0;
     if (this.lastNotify === 0 || this.lastMoveAt === 0) return 0;
     const now = performance.now();
@@ -372,6 +458,7 @@ export class BleCadenceSensor implements CadenceSource {
   }
 
   disconnect(): void {
+    if (this.bridgeActive) return;
     this.loopToken++;
     this.autoReconnect = false;
     const device = this.device ?? this.knownDevice;
@@ -394,6 +481,11 @@ export class BleCadenceSensor implements CadenceSource {
   }
 
   dispose(): void {
+    this.bridgeDisposed = true;
+    if (this.bridgeTimer !== null) {
+      window.clearTimeout(this.bridgeTimer);
+      this.bridgeTimer = null;
+    }
     this.disconnect();
   }
 }

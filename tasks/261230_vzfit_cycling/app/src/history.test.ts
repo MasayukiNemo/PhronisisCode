@@ -41,6 +41,26 @@ describe('history', () => {
     expect(historyDistanceM(entry)).toBeCloseTo(route.total, 1);
   });
 
+  it('preserves intentional round-trip loops through storage and restore', () => {
+    const loopCoords = [
+      { lon: 136.9, lat: 35.12, ele: 10 },
+      { lon: 136.9, lat: 35.122, ele: 12 },
+      { lon: 136.902, lat: 35.122, ele: 14 },
+      { lon: 136.902, lat: 35.12, ele: 11 },
+      { lon: 136.9, lat: 35.12, ele: 10 },
+    ];
+    const route = buildRoute(loopCoords, 'scenario', '往復テスト');
+    route.roundTrip = true;
+    const entry = toHistoryEntry({ route, start: START, end: START }, 456);
+    expect(entry.roundTrip).toBe(true);
+    const parsed = parseHistory(JSON.stringify([entry]));
+    expect(parsed.length).toBe(1);
+    expect(parsed[0].roundTrip).toBe(true);
+    const rebuilt = entryToRoute(parsed[0]);
+    expect(rebuilt.roundTrip).toBe(true);
+    expect(rebuilt.total).toBeCloseTo(route.total, 1);
+  });
+
   it('dedupes identical start/end and moves the latest to the front', () => {
     let list: HistoryEntry[] = [];
     list = upsertHistory(list, { route: fakeRoute(0), start: START, end: END }, 1);
