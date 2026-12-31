@@ -8,7 +8,13 @@ import {
   saveDevelopment,
 } from './development';
 import { RideEngine } from './engine';
-import { HORIZON_GRADE, horizonOffsetForGrade } from './model';
+import {
+  GRADE_FEEL,
+  gradePitchFor,
+  gradeZoomFor,
+  horizonOffsetForGrade,
+  speedLineOpacity,
+} from './gradefeel';
 import {
   entryToRoute,
   historyDistanceM,
@@ -105,6 +111,7 @@ const els = {
   hudDist: $('hud-dist'),
   hudRem: $('hud-rem'),
   hudGrade: $('hud-grade'),
+  speedLines: $('ride-speedlines'),
   hudTime: $('hud-time'),
   hudBearing: $('hud-bearing'),
   hudBearingDeg: $('hud-bearing-deg'),
@@ -438,8 +445,10 @@ function readCamInputs(): void {
 let mapMode: MapMode = loadMapMode();
 let mapQuality: MapQuality = loadMapQuality();
 let developmentM: number = loadDevelopment();
-/** Smoothed camera top-padding offset that moves the horizon up/down with the grade. */
-let horizonShiftPx = 0;
+/** Smoothed grade used for horizon/pitch/zoom/speed-line cues. */
+let gradeNow = 0;
+let lastSpeedLineOpacity = -1;
+let lastVpShiftPx = Number.NaN;
 let rideFps: RideFps = loadRideFps();
 /** Timestamp of the last ride render; used to pace frames at rideFps (default 30fps). */
 let lastRideRenderAt = 0;
@@ -912,7 +921,11 @@ function startRide(): void {
   profileHandle = createProfile(els.profile, route);
   profileHandle.update(0);
   resetRideGuidance(route);
-  horizonShiftPx = 0;
+  gradeNow = 0;
+  lastSpeedLineOpacity = -1;
+  lastVpShiftPx = Number.NaN;
+  els.speedLines.style.opacity = '0';
+  els.speedLines.classList.remove('active');
   acc = 0;
   lastFrameAt = performance.now();
   lastHudAt = 0;
@@ -938,19 +951,29 @@ function smoothCamera(dt: number): void {
 function updateCamera(): void {
   if (!engine || !route) return;
   const pos = engine.position();
+  // Grade cues: pitch + horizon padding + zoom work together so ~2-4% city grades read clearly.
+  const pitch = gradePitchFor(gradeNow, camNow.pitch);
+  const zoom = gradeZoomFor(gradeNow, camNow.zoom);
   // At very high zoom, a large look-ahead would push the rider marker off screen.
   // Clamp the effective look-ahead so the rider stays visible above the profile bar.
   const metersPerPx =
-    (MERCATOR_M_PER_PX_Z0 * Math.cos((pos.lat * Math.PI) / 180)) / Math.pow(2, camNow.zoom);
+    (MERCATOR_M_PER_PX_Z0 * Math.cos((pos.lat * Math.PI) / 180)) / Math.pow(2, zoom);
   const maxLookAhead = Math.max(0.2, window.innerHeight * LOOKAHEAD_SCREEN_FRACTION * metersPerPx);
   const effectiveLook = Math.min(camNow.lookAhead, maxLookAhead);
   const look = sampleAt(route, Math.min(route.total, engine.s + effectiveLook));
   const basePad = camNow.topPad;
-  const topPad = Math.max(0, Math.min(740, basePad + horizonShiftPx));
+  const horizonShift = horizonOffsetForGrade(gradeNow);
+  const topPad = Math.max(0, Math.min(740, basePad + horizonShift));
   // Padding shifts map content (and the rider) by shift/2; counter-shift the rider icon so
   // only the horizon/scene moves vertically with the slope.
   const appliedShift = topPad - basePad;
-  mapView.updateRide(pos, pos.heading, look, camNow.pitch, camNow.zoom, topPad, -appliedShift / 2);
+  // Keep the downhill speed-line vanishing point aligned with the horizon that actually moved.
+  const vpShiftPx = Math.round((appliedShift / 2) * 10) / 10;
+  if (vpShiftPx !== lastVpShiftPx) {
+    lastVpShiftPx = vpShiftPx;
+    els.speedLines.style.setProperty('--vp-shift', `${vpShiftPx.toFixed(1)}px`);
+  }
+  mapView.updateRide(pos, pos.heading, look, pitch, zoom, topPad, -appliedShift / 2);
 }
 
 const GUIDE_ICON_LEFT =
@@ -1123,6 +1146,8 @@ function updateHudNow(): void {
   els.hudRem.textContent = ((route.total - engine.s) / 1000).toFixed(2);
   const gradePct = engine.grade * 100;
   els.hudGrade.textContent = `${gradePct >= 0 ? '+' : ''}${gradePct.toFixed(1)}`;
+  els.hudGrade.classList.toggle('grade-up', gradeNow > GRADE_FEEL.deadband);
+  els.hudGrade.classList.toggle('grade-down', gradeNow < -GRADE_FEEL.deadband);
   els.hudTime.textContent = fmtTime(engine.elapsed);
   updateNavigationHud(engine.position());
   profileHandle?.update(engine.s);
@@ -1239,11 +1264,18 @@ function frame(now: number): void {
         guard++;
       }
       if (guard >= 8) acc = 0;
-      // Simple slope cue: uphill raises the horizon a little, downhill lowers it.
-      const targetShift = horizonOffsetForGrade(engine.grade);
-      const kHorizon = 1 - Math.exp(-(renderDt / 1000) / HORIZON_GRADE.tauSec);
-      horizonShiftPx += (targetShift - horizonShiftPx) * kHorizon;
+      // Uphill: horizon up + lower pitch + narrow in. Downhill: horizon down + wide view.
+      const kGrade = 1 - Math.exp(-(renderDt / 1000) / GRADE_FEEL.tauSec);
+      gradeNow += (engine.grade - gradeNow) * kGrade;
+      if (Math.abs(engine.grade - gradeNow) < 0.0002) gradeNow = engine.grade;
       updateCamera();
+      const lines = Math.round(speedLineOpacity(gradeNow, engine.v * 3.6) * 100) / 100;
+      if (lines !== lastSpeedLineOpacity) {
+        lastSpeedLineOpacity = lines;
+        els.speedLines.style.opacity = lines.toFixed(2);
+        // Run the CSS streak animation only while the overlay is visible.
+        els.speedLines.classList.toggle('active', lines > 0);
+      }
       updateCompassNeedle(engine.position().heading);
       if (now - lastMiniAt > 500) {
         lastMiniAt = now;

@@ -58,31 +58,6 @@ export function equilibriumSpeedWithDevelopment(
   return Math.min(m.maxEqSpeedMps, flatSpeed * gradeFactor);
 }
 
-/** Simple visual slope cue: move the horizon line by shifting the ride camera's top padding. */
-export const HORIZON_GRADE = {
-  /** Pixel top-padding shift at the clamped grade (the horizon moves by half of this). */
-  maxOffsetPx: 160,
-  /** Grades beyond +/- this fraction show the full offset. */
-  clampGrade: 0.12,
-  /** Smoothing time constant for the horizon shift. */
-  tauSec: 0.5,
-} as const;
-
-/**
- * Horizon offset in pixels for a grade (rise/run): uphill raises the horizon (negative = less top
- * padding), downhill lowers it (positive = more top padding). 0 on flat ground.
- */
-export function horizonOffsetForGrade(
-  grade: number,
-  maxOffsetPx: number = HORIZON_GRADE.maxOffsetPx,
-  clampGrade: number = HORIZON_GRADE.clampGrade,
-): number {
-  if (!Number.isFinite(grade) || clampGrade <= 0) return 0;
-  const norm = Math.max(-1, Math.min(1, grade / clampGrade));
-  const offset = -norm * maxOffsetPx;
-  return offset === 0 ? 0 : offset;
-}
-
 /** Approach the equilibrium speed with a time constant (virtual inertia). */
 export function advanceSpeed(
   speedMps: number,
