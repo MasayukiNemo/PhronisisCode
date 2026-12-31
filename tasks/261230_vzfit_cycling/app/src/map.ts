@@ -647,10 +647,11 @@ export class MapView {
     if (!this.riderMarker) {
       const el = document.createElement('div');
       el.className = 'rider';
+      // Orange cursor (not mint like the route line) so the rider is easy to spot at a glance.
       el.innerHTML =
         '<svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true">' +
-        '<path d="M12 2 L20 22 L12 17.5 L4 22 Z" fill="#3df5c0" stroke="#0a0f1e" ' +
-        'stroke-width="1.5" stroke-linejoin="round"/></svg>';
+        '<path d="M12 2 L20 22 L12 17.5 L4 22 Z" fill="#ff9f1c" stroke="#081426" ' +
+        'stroke-width="2" stroke-linejoin="round"/></svg>';
       this.riderMarker = new Marker({
         element: el,
         anchor: 'center',

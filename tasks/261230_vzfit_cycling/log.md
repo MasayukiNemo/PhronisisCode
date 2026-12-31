@@ -72,6 +72,8 @@
 
 | 2026-12-31 | 根本さん「macのKaiがわかるように手順作っといて」: macOS向け実行手順書 `app/MAC_SETUP.md` を追加（前提: macOS/Node ^20.19または>=22.12/Python3.9+/ChromeまたはEdge/ネット接続。`npm install`（Windowsのnode_modulesは削除）、`npm run typecheck`/`test`/`build`/`dev`/`preview`、ヘルスチェック `python3 ../../../scripts/code_health_check.py --no-color`、デモ走行確認手順、CAD70ブリッジは `python3 -m venv .venv`→`pip install bleak`→`python tools/cad70_bridge.py` または `tools/cad70_bridge.command`、macOSのBluetooth許可（システム設定→プライバシーとセキュリティ→Bluetooth）、`curl -s http://127.0.0.1:8765/cadence` 確認、Web Bluetooth直接接続はChrome/Edge・Safari不可、変更時ルール、トラブル表、Windowsとの差分）。macOSランチャー `tools/cad70_bridge.command` 追加（app/.venv/bin/python優先、無ければpython3、bleak未導入時はvenv手順を表示、bridge終了後Enter待ち）。READMEの起動/ブリッジ/構成表、index.htmlの「Windows設定」→「OSのBluetooth設定」、`.gitignore`に`.venv/`を追加 | `cad70_bridge.command` はGit Bashの `bash -n` で構文OK（exit 0）。typecheck・テスト174件（19ファイル）・build PASS、コードヘルス5/5 PASS。Mac実機での実行・Bluetooth接続は未確認として手順書に明記 |
 
+| 2026-12-31 | 根本さん「ミニ地図に地名とかの文字を載せられない？また、ミニ地図の縮尺をかえたい。ルートを表示するのもいいな。いま行程のうちのルートがサイクリング中わかんないのもなんとかしたい」: 問い合わせで「ルート全体表示＋追従切替」「地図上に−/＋ボタン＋既存の数値設定」「町名＋主要道路名＋駅名」を選択。 (1) `src/minimap_model.ts` 新設（view正規化 route/follow、zoom 8〜21クランプ・0.5ステップ、routeOffset -2〜+4クランプ、fit+offsetズーム、ルートを現在地sでdone/remainingに分割するsplitRouteAt）。 (2) `src/minimap.ts` 刷新: 既定view=routeでルート全体を`cameraForBounds`（padding top10/bottom27/left10/right10）にフィットし、ルートを完了グレー#8ea4bd/残りミント#3df5c0で色分け、進行方向を向くオレンジ色（#ff9f1c・白グロー付き）の矢印マーカーを表示（根本さん指摘「ルートが緑でカーソルも緑だとわかりにくい」を受け、ミニ地図と本体のライダー矢印をオレンジへ変更）。進捗は0.2%以上変化時のみsource更新。 (3) ミニ地図ラベル: Libertyのsymbolのうちlabel_other/label_town/label_village/label_city/label_city_capital/highway-name-majorだけを残し、日本語名のみ（name:nonlatin→name）・10〜12pxに縮小。POIアイコン/シールド/建物/細街路名は非表示。ルート沿いの駅をミニ地図専用の黄色丸＋駅名ラベル（Noto Sans Bold 10px）で追加（mainから`transitAlongRoute`の駅を`setTransitStops`で1Hz連携）。 (4) ミニ地図上に`全体/追従`切替と`−/z表示/＋`ボタンを追加。追従は既存縮尺（8〜21に拡張、0.5刻み）を変更して視点パネルの数値入力と同期、全体はfit基準オフセット（+側は現在地中心、全体ボタンで0にリセット）。MiniMapSettingsにviewを追加し`vzfit.minimap.v1`に保存（旧データはroute扱い）。 (5) index.html/style.css（ミニ地図UI、縮尺入力min=8、矢印マーカー）、main.ts（ボタン処理、ミニ地図状態同期、update(lon,lat,heading,s)、dev用`__vz.minimap`公開）、README/brief/plan/log更新 | typecheck・テスト179件（20ファイル、minimap_model.test 5件追加）・build PASS、コードヘルス5/5 PASS。ブラウザdev実測（localStorage削除→再読込→05_7→走行）: 初期view=routeでfitZoom 12.11・表示z12.1・ルート全体が収まり、町名ラベル8件（駒場町一丁目・桜見町二丁目等）描画。＋1回でoffset0.5・zoom12.61・現在地中心、全体ボタンでoffset0・zoom12.11・fit中心へ復帰。追従切替でzoom15.2・現在地中心・駅1件＋町名9件、−2回で14.2・数値入力14.2・保存JSON更新、全体へ戻すとfit12.1。進捗は走行18.8mでdone 2点＋remaining 132点に分割されることを確認。スクリーンショットで全体表示のループ・進捗色・矢印・ラベル・操作ボタン（220×160と380×280）が重ならず表示されることを確認 |
+
 ### 招集記録
 
 - Hermes: 未知の外部 API（Web Bluetooth、公開ルーティング、地図タイル、ストリートビュー）の事実確認が必要
@@ -94,6 +96,7 @@
 - 2026-12-31 追加19〜22・修正13（ズーム範囲拡大・駅/バス停ラベルと案内板・上り坂速度緩和・クイックセーブ/ロード）: 既存のOpenMapTiles `poi`タイル・DOM/CSS・純粋関数・localStorageの範囲内で、外部API新規調査なし。ブラウザdev/preview実測と単体テストで検証可能なため6神は不招集。Metis実装レビューを招集しP1/P2指摘を反映（衝突優先はMapLibreが末尾レイヤから配置する仕様をソースと実測で確認、incremental投影・bbox足切り、quicksave検証強化、a11y等）。Hayato最終ゲートで確認（上り坂の速度は根本さんの主観評価対象なので実機/ブラウザで確認してもらう）
 - 2026-12-31 各道路2倍（追加14）: allRoads=2の定数追加とroadWidthFactorの対象拡張のみ（線幅式変換は共通）。小規模変更のため6神・Metisは不招集、Hayato最終ゲートで確認
 - 2026-12-31 macOS実行手順（追加23）: 文書（MAC_SETUP.md）とmacOSランチャー（cad70_bridge.command）、README/画面文言/gitignoreの小変更のみでアプリロジック変更なし。6神・Metisは不招集、Hayato最終ゲートで確認（Mac実機実行は未確認として明記）
+- 2026-12-31 追加24（ミニ地図刷新）: 既存のOpenFreeMap Libertyレイヤ、MapLibreのcameraForBounds、純粋関数の範囲内。見た目はブラウザのスクリーンショットで確認できるため6神・Metisは不招集、Hayato最終ゲートで確認
 
 ### 技術疎通メモ（Hermes）
 
@@ -103,7 +106,7 @@
 
 ## 自己検証（80%とは brief.md 成功基準の必須項目に対するテスト/手動確認の通過率）
 
-- 必須項目数: 6 / 通過数: 5 / 通過率: 83%（未確認は必須1の CAD70 実機のみ）。追加要望「シンプル／情景の切替」「走行ガイド（現在地・方位・交差点）」「走行画面の軽量化」「フレームレート安定化（30fps）」「タッチして戻るループ除去」「シナリオ再生成」「OSRMフォールバック」「1漕ぎの進み設定」「勾配の体感（地平線表現を複合キューに拡張）」「CPU張り付き対策（60/30/20/15/10fps・同一フレームredraw省略・HUD5Hz）」「追加軽量化（神々探索: positionキャッシュ・gamepad50ms・padding jumpTo同梱・Map設定・地名キャッシュ制限）」「CAD70停止時の速度低下（回転イベント基準タイムアウト・下降τ0.35・惰性τ1.2）」「幹線道路の線幅拡大」「各道路2倍（追加14）」「CAD70リロード自動再接続（ローカルブリッジ）」「Valhalla幹線優先ルーティング」「シナリオ刷新（同距離12ランドマーク重複なし）」「往復・周回シナリオ（各距離3本・別ランドマーク経由・roundTrip保持）」「走行ズーム範囲拡大（14〜25）」「駅・バス停の地図ラベル＋案内表示」「現在地案内板フレーム」「上り坂速度の緩和（抵抗比の平方根）」「クイックセーブ/ロード」「macOS実行手順（Kai向け文書・.commandランチャー）」は確認済み → 全30項目中29通過（97%）。ブリッジ実機接続と実機停止時減速の再確認、およびMac実機での実行は未確認のまま
+- 必須項目数: 6 / 通過数: 5 / 通過率: 83%（未確認は必須1の CAD70 実機のみ）。追加要望「シンプル／情景の切替」「走行ガイド（現在地・方位・交差点）」「走行画面の軽量化」「フレームレート安定化（30fps）」「タッチして戻るループ除去」「シナリオ再生成」「OSRMフォールバック」「1漕ぎの進み設定」「勾配の体感（地平線表現を複合キューに拡張）」「CPU張り付き対策（60/30/20/15/10fps・同一フレームredraw省略・HUD5Hz）」「追加軽量化（神々探索: positionキャッシュ・gamepad50ms・padding jumpTo同梱・Map設定・地名キャッシュ制限）」「CAD70停止時の速度低下（回転イベント基準タイムアウト・下降τ0.35・惰性τ1.2）」「幹線道路の線幅拡大」「各道路2倍（追加14）」「CAD70リロード自動再接続（ローカルブリッジ）」「Valhalla幹線優先ルーティング」「シナリオ刷新（同距離12ランドマーク重複なし）」「往復・周回シナリオ（各距離3本・別ランドマーク経由・roundTrip保持）」「走行ズーム範囲拡大（14〜25）」「駅・バス停の地図ラベル＋案内表示」「現在地案内板フレーム」「上り坂速度の緩和（抵抗比の平方根）」「クイックセーブ/ロード」「macOS実行手順（Kai向け文書・.commandランチャー）」「ミニ地図の地名・主要道路・駅ラベル／ルート全体・追従切替／進捗色分け／縮尺操作（8〜21）」は確認済み → 全31項目中30通過（97%）。ブリッジ実機接続と実機停止時減速の再確認、およびMac実機での実行は未確認のまま
 - 検証方法:
   - 成功基準1（CAD70 BLE ±5rpm・2.5秒0rpm・再接続・逆回転記録）: 未確認。接続UI・CSCパーサ・ユニットテスト（csc.test.ts・ble.test.ts）は実装済み。実機確認待ち
   - 成功基準2（始点終点→ルート10秒以内・フォールバック）: Valhalla主（10秒）→BRouter→OSRM→直線のフォールバックを実装・テスト、ブラウザでValhalla実ルート取得を確認済み。シナリオ54本は焼き込み読込
@@ -134,7 +137,8 @@
   - 追加要件22（クイックセーブ/ロード）: quicksave.test 6件（保存→読込→ルート復元・roundTrip/ascent保持、不正JSON/バージョン/点列/ゼロ距離拒否、cam/設定/走行値のクランプとサニタイズ＋elapsed下限・cadenceSum上限、30000点超の保存拒否/読込拒否とele±10000クランプ、storage例外・null storage・上限、要約文字列と長い名前・1時間超）、engine.test 1件（snapshot/restoreのs/v/cadence/elapsed/maxV/powerW/grade復元・positionキャッシュ無効化・範囲外クランプ・undefined/null復元・終端s復元後の完了）。ブラウザdevで05_7走行→17.5ズーム→00:12/0.02kmでクイック保存→終了→設定画面「保存済み: 5km 桜山・御器所・名古屋市博物館 往復さんぽ ・ 0.02km地点 ・ 00:12」→クイック読込で走行再開（00:15に継続、zoom17.5、transit表示visible）を確認。previewでは保存なしで「クイック保存なし」・ボタンdisabledを確認
   - 修正13（上り坂速度の緩和）: model.test 1件追加（`uphillGradeExponent=0.5`で上りはraw比の平方根、80rpm3%が19〜22km/hで旧比+3km/h以上、下りはraw比のまま、平坦はflatのまま）。数値: 80rpmで3% 15.5→20.4km/h、5% 11.0→17.2km/h、8% 7.4→14.1km/h、12% 5.1→10.4km/h。推定モデルパネルに式を明記
   - 追加要件23（macOS実行手順・Kai向け）: app/MAC_SETUP.md（前提・依存導入・起動/検証コマンド・デモ確認・CAD70ブリッジのvenv/bleak/Bluetooth許可/curl確認・Web Bluetooth直接接続・変更時ルール・トラブル表・Windows差分）、tools/cad70_bridge.command（Git Bash `bash -n` 構文OK、.venv優先・bleak未導入案内・終了後Enter待ち）、README/index.html/.gitignore更新。Mac実機での実行・Bluetooth接続は未確認
-  - 自動テスト: 174件 PASS（19ファイル）、typecheck PASS、build PASS、code_health_check 5/5 PASS
+  - 追加要件24（ミニ地図刷新）: minimap_model.test 5件（view正規化 route/follow、zoom8〜21クランプ・NaNフォールバック・0.5ステップ、routeOffset -2〜+4クランプ、fit+offsetズームとクランプ、splitRouteAtの開始/中間/終了/頂点/範囲外/NaN・分割長の合計）。ブラウザdevで既定route表示（fitZoom12.11・z12.1）、ルート全体の完了/残り色分けと矢印、町名・主要道路名・駅名ラベルの描画、＋/−(routeOffset +0.5/-0.5/全体リセット、追従zoom15.2→14.2→数値入力同期・localStorage保存)、全体/追従の中心切替（fit中心/現在地）、進捗分割（18.8mでdone2点+remaining132点）を確認。スクリーンショットで220×160と380×280の両方の表示・操作ボタン非重複を確認
+  - 自動テスト: 179件 PASS（20ファイル）、typecheck PASS、build PASS、code_health_check 5/5 PASS
   - 未完: CAD70 実機での通し検証（T1/T7、停止時減速の実機再確認を含む）
 
 ## Hayatoゲート結果（4点バイナリ判定）

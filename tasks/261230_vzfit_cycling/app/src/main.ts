@@ -29,6 +29,14 @@ import {
   precacheNagoya,
 } from './mapcache';
 import { MiniMap, type MiniMapSize } from './minimap';
+import {
+  clampMiniRouteOffset,
+  clampMiniZoom,
+  MINI_ZOOM_STEP,
+  normalizeMiniView,
+  stepMiniZoom,
+  type MiniMapView,
+} from './minimap_model';
 import { createProfile, type ProfileHandle } from './profile';
 import { loadStaticRoute, routeBetween } from './routing';
 import { SCENARIOS, scenarioViaText, scenariosForKm, type ScenarioDef } from './scenarios';
@@ -158,6 +166,11 @@ const els = {
   mmLargeW: $<HTMLInputElement>('mm-large-w'),
   mmLargeH: $<HTMLInputElement>('mm-large-h'),
   mmLargeZ: $<HTMLInputElement>('mm-large-z'),
+  mmViewRoute: $<HTMLButtonElement>('mm-view-route'),
+  mmViewFollow: $<HTMLButtonElement>('mm-view-follow'),
+  mmZoomOut: $<HTMLButtonElement>('mm-zoom-out'),
+  mmZoomIn: $<HTMLButtonElement>('mm-zoom-in'),
+  mmZoomLabel: $('mm-zoom-label'),
   btnInfo: $<HTMLButtonElement>('btn-info'),
   btnQuit: $<HTMLButtonElement>('btn-quit'),
   modelInfo: $('model-info'),
@@ -343,6 +356,7 @@ type MiniMapMode = 'none' | 'small' | 'large';
 
 interface MiniMapSettings {
   mode: MiniMapMode;
+  view: MiniMapView;
   small: MiniMapSize;
   large: MiniMapSize;
 }
@@ -350,6 +364,7 @@ interface MiniMapSettings {
 const MINIMAP_KEY = 'vzfit.minimap.v1';
 const DEFAULT_MINIMAP: MiniMapSettings = {
   mode: 'small',
+  view: 'route',
   small: { width: 220, height: 160, zoom: 15.2 },
   large: { width: 380, height: 280, zoom: 16.0 },
 };
@@ -360,7 +375,7 @@ function normalizeMiniSize(v: unknown, fallback: MiniMapSize): MiniMapSize {
   return {
     width: Math.round(clampNumber(numOr(c.width, fallback.width), 120, 700)),
     height: Math.round(clampNumber(numOr(c.height, fallback.height), 90, 600)),
-    zoom: Math.round(clampNumber(numOr(c.zoom, fallback.zoom), 10, 21) * 100) / 100,
+    zoom: clampMiniZoom(numOr(c.zoom, fallback.zoom), fallback.zoom),
   };
 }
 
@@ -373,6 +388,7 @@ function loadMiniSettings(): MiniMapSettings {
       const mode: MiniMapMode = pm === 'large' || pm === 'none' ? pm : 'small';
       return {
         mode,
+        view: normalizeMiniView(p?.view),
         small: normalizeMiniSize(p?.small, DEFAULT_MINIMAP.small),
         large: normalizeMiniSize(p?.large, DEFAULT_MINIMAP.large),
       };
@@ -382,12 +398,15 @@ function loadMiniSettings(): MiniMapSettings {
   }
   return {
     mode: DEFAULT_MINIMAP.mode,
+    view: DEFAULT_MINIMAP.view,
     small: { ...DEFAULT_MINIMAP.small },
     large: { ...DEFAULT_MINIMAP.large },
   };
 }
 
 const miniSettings = loadMiniSettings();
+/** Runtime zoom offset in whole-route overview mode (reset by the 全体 button). */
+let miniRouteOffset = 0;
 const mmModeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-mm-mode]'));
 
 function saveMiniSettings(): void {
@@ -414,6 +433,40 @@ function syncMiniControls(): void {
   for (const btn of mmModeButtons) {
     btn.classList.toggle('active', btn.dataset.mmMode === miniSettings.mode);
   }
+  const routeActive = miniSettings.view === 'route';
+  els.mmViewRoute.classList.toggle('active', routeActive);
+  els.mmViewRoute.setAttribute('aria-pressed', String(routeActive));
+  els.mmViewFollow.classList.toggle('active', !routeActive);
+  els.mmViewFollow.setAttribute('aria-pressed', String(!routeActive));
+}
+
+function applyMiniState(): void {
+  minimap.setState({
+    view: miniSettings.view,
+    followZoom: activeMiniSize().zoom,
+    routeOffset: miniRouteOffset,
+  });
+}
+
+function setMiniView(view: MiniMapView): void {
+  miniSettings.view = normalizeMiniView(view);
+  if (miniSettings.view === 'route') miniRouteOffset = 0;
+  saveMiniSettings();
+  syncMiniControls();
+  applyMiniState();
+}
+
+function adjustMiniZoom(delta: number): void {
+  if (miniSettings.view === 'route') {
+    miniRouteOffset = clampMiniRouteOffset(miniRouteOffset + delta);
+    applyMiniState();
+    return;
+  }
+  const target = miniSettings.mode === 'large' ? miniSettings.large : miniSettings.small;
+  target.zoom = stepMiniZoom(target.zoom, delta, target.zoom);
+  saveMiniSettings();
+  syncMiniControls();
+  applyMiniState();
 }
 
 function buildingLabel(v: number): string {
@@ -498,7 +551,9 @@ const mapView = new MapView(
   mapMode,
   pixelRatioForQuality(mapQuality, window.devicePixelRatio),
 );
-const minimap = new MiniMap($('minimap'), $('minimap-map'));
+const minimap = new MiniMap($('minimap'), $('minimap-map'), (zoom) => {
+  els.mmZoomLabel.textContent = `z${zoom.toFixed(1)}`;
+});
 const sensor = new BleCadenceSensor();
 sensor.enableLocalBridge();
 const wakeLock = new ScreenWakeLock();
@@ -724,7 +779,13 @@ function syncMiniVisibility(): void {
     center = [r.points[0].lon, r.points[0].lat];
   }
   minimap.setRoute(r);
+  minimap.setTransitStops(mapView.transitAlongRoute());
+  applyMiniState();
   minimap.show(activeMiniSize(), center);
+  if (engine) {
+    const pos = engine.position();
+    minimap.update(pos.lon, pos.lat, pos.heading, engine.s);
+  }
 }
 
 function fmtTime(sec: number): string {
@@ -867,7 +928,8 @@ function loadQuickNow(): void {
     updateCamera();
     const pos = engine.position();
     if (miniSettings.mode !== 'none' && els.camPanel.classList.contains('hidden')) {
-      minimap.update(pos.lon, pos.lat, activeMiniSize().zoom);
+      minimap.setTransitStops(mapView.transitAlongRoute());
+      minimap.update(pos.lon, pos.lat, pos.heading, engine.s);
     }
   }
   els.quickAnnounce.textContent = 'クイック保存から再開しました';
@@ -1065,6 +1127,7 @@ function startRide(): void {
 
   mapView.enterRide(route);
   void wakeLock.enable();
+  miniRouteOffset = 0;
   minimap.setRoute(route);
   syncMiniVisibility();
   // Start from a flatter, wider camera and glide into the ride view instead of cutting.
@@ -1232,9 +1295,11 @@ function updateNavigationHud(pos: RoutePoint): void {
   if (now - lastTransitTickAt >= 1000) {
     lastTransitTickAt = now;
     mapView.refreshTransitIfNeeded();
-    transitGuide = transitGuidanceAt(mapView.transitAlongRoute(), engine.s);
+    const transitStops = mapView.transitAlongRoute();
+    transitGuide = transitGuidanceAt(transitStops, engine.s);
     setText(els.sbStation, stationGuideText(transitGuide));
     setText(els.sbBus, busGuideText(transitGuide));
+    minimap.setTransitStops(transitStops);
   }
 
   const s = engine.s;
@@ -1468,7 +1533,7 @@ function frame(now: number): void {
       if (now - lastMiniAt >= 1000) {
         lastMiniAt = now;
         const pos = engine.position();
-        minimap.update(pos.lon, pos.lat, activeMiniSize().zoom);
+        minimap.update(pos.lon, pos.lat, pos.heading, engine.s);
       }
       if (now - lastHudAt >= HUD_INTERVAL_MS) {
         lastHudAt = now;
@@ -1673,6 +1738,22 @@ els.btnMinimap.addEventListener('click', () => {
   syncMiniVisibility();
 });
 
+els.mmViewRoute.addEventListener('click', () => {
+  setMiniView('route');
+});
+
+els.mmViewFollow.addEventListener('click', () => {
+  setMiniView('follow');
+});
+
+els.mmZoomOut.addEventListener('click', () => {
+  adjustMiniZoom(-MINI_ZOOM_STEP);
+});
+
+els.mmZoomIn.addEventListener('click', () => {
+  adjustMiniZoom(MINI_ZOOM_STEP);
+});
+
 for (const btn of mmModeButtons) {
   btn.addEventListener('click', () => {
     const m = btn.dataset.mmMode;
@@ -1709,6 +1790,7 @@ function readMiniSizeInputs(): void {
     els.camPanel.classList.contains('hidden')
   ) {
     minimap.applySize(activeMiniSize());
+    applyMiniState();
   }
 }
 
@@ -1804,7 +1886,13 @@ applyBuilding();
 mapView.setMarkers(start, null);
 els.setupHint.textContent = DEFAULT_HINT;
 if (import.meta.env.DEV) {
-  (window as unknown as { __vz?: unknown }).__vz = { map: mapView.map, mapView, cam, camNow };
+  (window as unknown as { __vz?: unknown }).__vz = {
+    map: mapView.map,
+    mapView,
+    minimap,
+    cam,
+    camNow,
+  };
 }
 window.addEventListener('pagehide', () => {
   sensor.dispose();

@@ -741,13 +741,65 @@ button.wide {
   height: 100%;
 }
 
-.minimap-rider {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
+.minimap-ui {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.minimap-view,
+.minimap-zoom {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  pointer-events: auto;
+}
+
+.minimap-ui button {
+  min-width: 24px;
+  padding: 2px 5px;
+  font-size: 10px;
+  line-height: 1.2;
+  border-radius: 6px;
+  border: 1px solid rgba(160, 200, 255, 0.35);
+  background: rgba(8, 14, 28, 0.82);
+  color: var(--text);
+}
+
+.minimap-ui button.active {
   background: var(--accent);
-  border: 2px solid #0a0f1e;
-  box-shadow: 0 0 0 2px rgba(61, 245, 192, 0.35);
+  color: var(--accent-ink);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.minimap-zoom-label {
+  min-width: 34px;
+  text-align: center;
+  font-size: 9.5px;
+  color: #eef5ff;
+  padding: 1px 3px;
+  border-radius: 4px;
+  background: rgba(8, 14, 28, 0.72);
+  font-variant-numeric: tabular-nums;
+}
+
+.minimap-rider {
+  width: 18px;
+  height: 18px;
+  line-height: 0;
+  filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.95)) drop-shadow(0 1px 3px rgba(0, 0, 0, 0.65));
+  will-change: transform;
+}
+
+.minimap-rider svg {
+  display: block;
 }
 
 .mm-settings {

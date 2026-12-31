@@ -178,6 +178,17 @@
 
         <div id="minimap" class="minimap hidden" aria-label="ミニ地図">
           <div id="minimap-map" class="minimap-map"></div>
+          <div class="minimap-ui">
+            <div class="minimap-view" role="group" aria-label="ミニ地図の表示">
+              <button id="mm-view-route" type="button" class="active" aria-pressed="true" title="ルート全体を表示">全体</button>
+              <button id="mm-view-follow" type="button" aria-pressed="false" title="現在地を中心に追従">追従</button>
+            </div>
+            <div class="minimap-zoom" role="group" aria-label="ミニ地図の縮尺">
+              <button id="mm-zoom-out" type="button" aria-label="縮小">−</button>
+              <span id="mm-zoom-label" class="minimap-zoom-label">z15.2</span>
+              <button id="mm-zoom-in" type="button" aria-label="拡大">＋</button>
+            </div>
+          </div>
         </div>
 
         <div id="model-info" class="panel model-info hidden"></div>
@@ -267,13 +278,13 @@
               <span class="mm-label">小さめ</span>
               <label>幅<input id="mm-small-w" type="number" min="120" max="700" step="10" /></label>
               <label>高さ<input id="mm-small-h" type="number" min="90" max="600" step="10" /></label>
-              <label>縮尺<input id="mm-small-z" type="number" min="10" max="21" step="0.1" /></label>
+              <label title="追従表示のときの縮尺（8〜21）">縮尺<input id="mm-small-z" type="number" min="8" max="21" step="0.1" /></label>
             </div>
             <div class="mm-row">
               <span class="mm-label">大きめ</span>
               <label>幅<input id="mm-large-w" type="number" min="120" max="700" step="10" /></label>
               <label>高さ<input id="mm-large-h" type="number" min="90" max="600" step="10" /></label>
-              <label>縮尺<input id="mm-large-z" type="number" min="10" max="21" step="0.1" /></label>
+              <label title="追従表示のときの縮尺（8〜21）">縮尺<input id="mm-large-z" type="number" min="8" max="21" step="0.1" /></label>
             </div>
           </div>
         </div>
