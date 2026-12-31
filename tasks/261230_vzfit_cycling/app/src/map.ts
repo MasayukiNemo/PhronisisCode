@@ -10,6 +10,7 @@ import {
 import type { Feature, FeatureCollection, LineString } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAP } from './config';
+import type { RoadFeatureLike } from './free_ride';
 import { haversine, type LonLat, type RouteData } from './route';
 import { SceneryController, type MapMode } from './scenery';
 import { isRideCulledLayer } from './quality';
@@ -686,6 +687,60 @@ export class MapView {
       this.riderSvg = el.querySelector('svg');
       this.lastRiderOffsetPx = null;
     }
+  }
+
+  /** Loaded OpenMapTiles major-road features for the free-ride graph (no extra network). */
+  queryMainRoads(): RoadFeatureLike[] {
+    if (!this.styleReady) return [];
+    try {
+      const filter: FilterSpecification = [
+        'match',
+        ['get', 'class'],
+        ['primary', 'secondary', 'tertiary', 'trunk'],
+        true,
+        false,
+      ];
+      return this.map.querySourceFeatures('openmaptiles', {
+        sourceLayer: 'transportation',
+        filter,
+      }) as unknown as RoadFeatureLike[];
+    } catch (e) {
+      this.warnLocateOnce(e);
+      return [];
+    }
+  }
+
+  /** Put the setup map back to a neighbourhood overview centered on a point. */
+  resetSetupView(center: LonLat, zoom = MAP.initialZoom): void {
+    this.map.jumpTo({
+      center: [center.lon, center.lat],
+      zoom,
+      pitch: 0,
+      bearing: 0,
+      padding: { top: 0, bottom: 0, left: 0, right: 0 },
+    });
+  }
+
+  /** Update the ride line after a free-ride extension/replan (full route stays for transit). */
+  updateRideRoute(fullRoute: RouteData, displayRoute: RouteData = fullRoute): void {
+    this.rideRoute = fullRoute;
+    this.transitNeedsQuery = true;
+    if (!this.styleReady) return;
+    this.ensureRouteLayers();
+    this.setRouteData(lineFeature(displayRoute));
+  }
+
+  /** Clear future transit projections after a branch replan changed the unridden route tail. */
+  resetRideTransit(): void {
+    this.transitStops = [];
+    this.routeTransit = [];
+    this.transitSig = '';
+    this.transitNeedsQuery = true;
+    this.transitEmptyTries = 0;
+    this.lastTransitRefreshAt = 0;
+    if (!this.styleReady) return;
+    const src = this.map.getSource(TRANSIT_SOURCE) as GeoJSONSource | undefined;
+    src?.setData(EMPTY);
   }
 
   updateRide(

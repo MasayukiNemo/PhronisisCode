@@ -52,7 +52,7 @@ export interface QuickSaveInput {
 
 export type QuickSaveStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
-const SOURCES: readonly RouteSource[] = ['valhalla', 'brouter', 'osrm', 'seed', 'scenario', 'fallback'];
+const SOURCES: readonly RouteSource[] = ['valhalla', 'brouter', 'osrm', 'seed', 'scenario', 'fallback', 'free'];
 
 function defaultStorage(): QuickSaveStorage | null {
   try {

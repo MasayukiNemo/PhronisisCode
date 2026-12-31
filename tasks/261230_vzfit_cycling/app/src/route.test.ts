@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  appendRoutePoints,
   bearingDeg,
   buildRoute,
   gradeAt,
@@ -8,6 +9,8 @@ import {
   headingAt,
   pointAt,
   sampleAt,
+  sliceRouteWindow,
+  truncateRouteAt,
   removeTouchAndReturnLoops,
   type TrackPoint,
 } from './route';
@@ -74,6 +77,55 @@ describe('route', () => {
 
   it('returns zero grade when elevation is marked absent', () => {
     expect(gradeAt(line, line.total / 2, 60, 0.15, false)).toBe(0);
+  });
+
+  it('extends a route in place while keeping cumulative distances continuous', () => {
+    const r = buildRoute(
+      [
+        { lon: 0, lat: 0, ele: 0 },
+        { lon: 0, lat: 0.01, ele: 10 },
+      ],
+      'free',
+      'free',
+    );
+    r.openEnded = true;
+    const before = r.total;
+    const added = appendRoutePoints(r, [
+      { lon: 0, lat: 0.01, ele: 10 }, // duplicate seam
+      { lon: 0, lat: 0.02, ele: 25 },
+    ]);
+    expect(added).toBeGreaterThan(1000);
+    expect(r.total).toBeCloseTo(before + added, 6);
+    expect(r.cum.length).toBe(r.points.length);
+    expect(r.cum[1]).toBeCloseTo(before, 6);
+    expect(r.cum[r.cum.length - 1]).toBeCloseTo(r.total, 6);
+    expect(r.ascent).toBe(25);
+    expect(r.openEnded).toBe(true);
+  });
+
+  it('truncates the tail and slices windows without changing the prefix', () => {
+    const r = buildRoute(
+      [
+        { lon: 0, lat: 0, ele: 0 },
+        { lon: 0, lat: 0.01, ele: 0 },
+        { lon: 0, lat: 0.02, ele: 0 },
+        { lon: 0, lat: 0.03, ele: 0 },
+      ],
+      'free',
+      'free',
+    );
+    r.openEnded = true;
+    const sCut = r.cum[1];
+    const prefix = r.points.slice(0, 2).map((p) => ({ ...p }));
+    const slice = sliceRouteWindow(r, r.cum[1], r.cum[2]);
+    expect(slice.total).toBeCloseTo(r.cum[2] - r.cum[1], 4);
+    expect(slice.points[0].lat).toBeCloseTo(r.points[1].lat, 5);
+
+    truncateRouteAt(r, sCut);
+    expect(r.total).toBeCloseTo(sCut, 6);
+    expect(r.points).toEqual(prefix);
+    expect(r.cum[r.cum.length - 1]).toBeCloseTo(sCut, 6);
+    expect(r.openEnded).toBe(true);
   });
 
   it('rejects invalid coordinates and non-finite totals', () => {

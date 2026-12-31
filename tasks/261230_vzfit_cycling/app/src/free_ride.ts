@@ -1,0 +1,849 @@
+/**
+ * Free ride (main-road auto tour) pure logic: local road graph built from loaded OpenMapTiles
+ * transportation features, auto/branch path planning, route extension/replanning and
+ * pad-optional cruise/cadence helpers.
+ */
+import { FREE_RIDE } from './config';
+import {
+  appendRoutePoints,
+  bearingDeg,
+  buildRoute,
+  haversine,
+  truncateRouteAt,
+  type LonLat,
+  type RouteData,
+  type TrackPoint,
+} from './route';
+
+export type RoadFeatureLike = {
+  id?: string | number;
+  geometry?: { type?: string; coordinates?: unknown } | null;
+  properties?: Record<string, unknown> | null;
+  tile?: { z?: number; x?: number; y?: number } | null;
+};
+
+export interface GraphNode {
+  id: number;
+  lon: number;
+  lat: number;
+  layer: number;
+  brunnel: string;
+  /** True when this node was a first/last point of at least one road line. */
+  endpoint: boolean;
+  edges: GraphEdge[];
+}
+
+export interface GraphEdge {
+  key: string;
+  from: number;
+  to: number;
+  /** Bearing when travelling from -> to. */
+  bearing: number;
+  lengthM: number;
+  roadClass: string;
+  classWeight: number;
+  /** Reverse of a one-way edge: only usable as a last-resort turnaround. */
+  restricted: boolean;
+}
+
+export type BranchDirection = 'auto' | 'left' | 'right';
+export type TurnDirection = 'left' | 'straight' | 'right';
+
+export interface BranchCandidate {
+  edge: GraphEdge;
+  deltaDeg: number;
+  score: number;
+  direction: TurnDirection;
+}
+
+export interface BranchOptions {
+  candidates: BranchCandidate[];
+  auto: BranchCandidate;
+  left?: BranchCandidate;
+  right?: BranchCandidate;
+}
+
+export interface BranchInfo extends BranchOptions {
+  nodeId: number;
+  s: number;
+  distanceM: number;
+  incomingBearing: number;
+  chosenEdge: GraphEdge;
+  chosenDirection: TurnDirection;
+  chosenDeltaDeg: number;
+  preference: BranchDirection;
+}
+
+export interface PlannedEdge {
+  edge: GraphEdge;
+  fromNode: number;
+  toNode: number;
+  startS: number;
+  endS: number;
+}
+
+export type FreeExtendStatus =
+  | 'ok'
+  | 'waiting-tiles'
+  | 'dead-end-uturn'
+  | 'uturn-limit'
+  | 'no-road'
+  | 'not-started';
+
+export interface FreeExtendResult {
+  extended: boolean;
+  edgesAdded: number;
+  status: FreeExtendStatus;
+  usedUturn: boolean;
+}
+
+export interface BranchChoiceResult {
+  ok: boolean;
+  changed: boolean;
+  reason?: 'none' | 'locked' | 'no-route';
+}
+
+const CELL_LAT = 0.00005;
+const CELL_LON = 0.00006;
+
+export function normalizeAngle(deg: number): number {
+  let d = deg % 360;
+  if (d > 180) d -= 360;
+  if (d <= -180) d += 360;
+  return d;
+}
+
+export function angleDeltaDeg(bearing: number, reference: number): number {
+  // Positive = right (clockwise), negative = left.
+  return normalizeAngle(bearing - reference);
+}
+
+export function turnDirection(deltaDeg: number): TurnDirection {
+  if (deltaDeg < -10) return 'left';
+  if (deltaDeg > 10) return 'right';
+  return 'straight';
+}
+
+function normalizeLower(v: unknown): string {
+  return typeof v === 'string' ? v.trim().toLowerCase() : '';
+}
+
+function parseNum(v: unknown, fallback = 0): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return fallback;
+}
+
+function isNoValue(v: unknown): boolean {
+  if (v === false || v === 0) return true;
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase();
+    return s === 'no' || s === 'false' || s === '0';
+  }
+  return false;
+}
+
+function isTruthyFlag(v: unknown): boolean {
+  if (v === true || v === 1) return true;
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase();
+    return s === '1' || s === 'true' || s === 'yes';
+  }
+  return false;
+}
+
+function nodePoint(node: GraphNode): TrackPoint {
+  return { lon: node.lon, lat: node.lat, ele: 0 };
+}
+
+function geometryLines(geometry: RoadFeatureLike['geometry']): Array<Array<[number, number]>> | null {
+  if (!geometry) return null;
+  if (geometry.type === 'LineString') {
+    const coords = geometry.coordinates;
+    if (!Array.isArray(coords)) return null;
+    return [coords.map((c) => [Number(c?.[0]), Number(c?.[1])] as [number, number])];
+  }
+  if (geometry.type === 'MultiLineString') {
+    const multi = geometry.coordinates;
+    if (!Array.isArray(multi)) return null;
+    const lines: Array<Array<[number, number]>> = [];
+    for (const line of multi) {
+      if (!Array.isArray(line)) continue;
+      lines.push(line.map((c) => [Number(c?.[0]), Number(c?.[1])] as [number, number]));
+    }
+    return lines;
+  }
+  return null;
+}
+
+function featureSignature(f: RoadFeatureLike): string {
+  const tile = f.tile;
+  const tilePart =
+    tile && typeof tile.z === 'number' && typeof tile.x === 'number' && typeof tile.y === 'number'
+      ? `${tile.z}/${tile.x}/${tile.y}`
+      : '';
+  const idPart = f.id !== undefined && f.id !== null ? String(f.id) : '';
+  const lines = geometryLines(f.geometry);
+  if (!lines || lines.length === 0) return `${tilePart}|${idPart}|nogeom`;
+  const first = lines[0]?.[0];
+  const lastLine = lines[lines.length - 1];
+  const last = lastLine?.[lastLine.length - 1];
+  const count = lines.reduce((sum, line) => sum + line.length, 0);
+  return `${tilePart}|${idPart}|${f.geometry?.type ?? ''}|${count}|${first?.[0]},${first?.[1]}|${last?.[0]},${last?.[1]}`;
+}
+
+/** Local graph of major roads (primary/secondary/tertiary/trunk), built incrementally. */
+export class MainRoadGraph {
+  readonly nodes: GraphNode[] = [];
+  private readonly grid = new Map<string, number[]>();
+  private readonly edgeByKey = new Map<string, GraphEdge>();
+  private readonly processed = new Set<string>();
+  private readonly tilesByZoom = new Map<number, Set<string>>();
+  private edgeCountValue = 0;
+
+  get edgeCount(): number {
+    return this.edgeCountValue;
+  }
+
+  node(id: number): GraphNode {
+    const n = this.nodes[id];
+    if (!n) throw new Error(`グラフノードがありません: ${id}`);
+    return n;
+  }
+
+  addFeatures(features: readonly RoadFeatureLike[]): number {
+    let added = 0;
+    for (const f of features) {
+      if (!f || !f.properties || !f.geometry) continue;
+      const tile = f.tile;
+      if (
+        tile &&
+        typeof tile.z === 'number' &&
+        typeof tile.x === 'number' &&
+        typeof tile.y === 'number'
+      ) {
+        let set = this.tilesByZoom.get(tile.z);
+        if (!set) {
+          set = new Set<string>();
+          this.tilesByZoom.set(tile.z, set);
+        }
+        set.add(`${tile.x}/${tile.y}`);
+      }
+      const sig = featureSignature(f);
+      if (this.processed.has(sig)) continue;
+      this.processed.add(sig);
+
+      const lines = geometryLines(f.geometry);
+      if (!lines) continue;
+      const p = f.properties;
+      const roadClass = normalizeLower(p.class);
+      if (!FREE_RIDE.allowedClasses.includes(roadClass)) continue;
+      if (isTruthyFlag(p.ramp)) continue;
+      if (isNoValue(p.access) || isNoValue(p.bicycle)) continue;
+      const brunnel = normalizeLower(p.brunnel);
+      const layer = parseNum(p.layer, 0);
+      let oneway = 0;
+      if (isTruthyFlag(p.oneway)) oneway = 1;
+      else if (p.oneway === -1 || p.oneway === '-1') oneway = -1;
+      const weight = FREE_RIDE.classWeights[roadClass] ?? 1;
+
+      for (const line of lines) {
+        if (line.length < 2) continue;
+        let prevId: number | null = null;
+        let prevLon = 0;
+        let prevLat = 0;
+        for (let idx = 0; idx < line.length; idx++) {
+          const coord = line[idx];
+          const lon = coord[0];
+          const lat = coord[1];
+          if (
+            !Number.isFinite(lon) ||
+            !Number.isFinite(lat) ||
+            lon < -180 ||
+            lon > 180 ||
+            lat < -90 ||
+            lat > 90
+          ) {
+            prevId = null;
+            continue;
+          }
+          const isEndpoint = idx === 0 || idx === line.length - 1;
+          const id = this.findOrCreateNode(lon, lat, layer, brunnel, isEndpoint);
+          if (prevId !== null && prevId !== id) {
+            const dist = haversine(prevLon, prevLat, lon, lat);
+            if (dist >= 0.1) {
+              const b = bearingDeg(prevLon, prevLat, lon, lat);
+              const back = (b + 180) % 360;
+              if (oneway === 0) {
+                if (this.addEdge(prevId, id, b, dist, roadClass, weight, false)) added++;
+                if (this.addEdge(id, prevId, back, dist, roadClass, weight, false)) added++;
+              } else if (oneway === 1) {
+                if (this.addEdge(prevId, id, b, dist, roadClass, weight, false)) added++;
+                if (this.addEdge(id, prevId, back, dist, roadClass, weight, true)) added++;
+              } else {
+                if (this.addEdge(id, prevId, back, dist, roadClass, weight, false)) added++;
+                if (this.addEdge(prevId, id, b, dist, roadClass, weight, true)) added++;
+              }
+            }
+          }
+          prevId = id;
+          prevLon = lon;
+          prevLat = lat;
+        }
+      }
+    }
+    return added;
+  }
+
+  private findOrCreateNode(
+    lon: number,
+    lat: number,
+    layer: number,
+    brunnel: string,
+    isEndpoint: boolean,
+  ): number {
+    const cy = Math.floor(lat / CELL_LAT);
+    const cx = Math.floor(lon / CELL_LON);
+    let best = -1;
+    let bestDist = Infinity;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const list = this.grid.get(`${cy + dy}:${cx + dx}`);
+        if (!list) continue;
+        for (const id of list) {
+          const n = this.nodes[id];
+          const dist = haversine(lon, lat, n.lon, n.lat);
+          if (dist > FREE_RIDE.nodeSnapM) continue;
+          const gradeSeparated = n.layer !== layer || n.brunnel !== brunnel;
+          if (gradeSeparated) {
+            // Only a shared endpoint (bridge approach etc.) may join across layers;
+            // a crossing in the middle of two ways must stay grade-separated.
+            const sharedEndpoint =
+              isEndpoint && n.endpoint && dist <= FREE_RIDE.exactSnapM * 2;
+            if (!sharedEndpoint) continue;
+          }
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = id;
+          }
+        }
+      }
+    }
+    if (best >= 0) {
+      if (isEndpoint) this.nodes[best].endpoint = true;
+      return best;
+    }
+    const id = this.nodes.length;
+    const node: GraphNode = {
+      id,
+      lon,
+      lat,
+      layer,
+      brunnel,
+      endpoint: isEndpoint,
+      edges: [],
+    };
+    this.nodes.push(node);
+    const key = `${cy}:${cx}`;
+    const list = this.grid.get(key);
+    if (list) list.push(id);
+    else this.grid.set(key, [id]);
+    return id;
+  }
+
+  private addEdge(
+    from: number,
+    to: number,
+    bearing: number,
+    lengthM: number,
+    roadClass: string,
+    classWeight: number,
+    restricted: boolean,
+  ): boolean {
+    if (from === to) return false;
+    const key = `${from}->${to}`;
+    const existing = this.edgeByKey.get(key);
+    if (existing) {
+      if (existing.restricted && !restricted) existing.restricted = false;
+      if (classWeight > existing.classWeight) {
+        existing.classWeight = classWeight;
+        existing.roadClass = roadClass;
+      }
+      return false;
+    }
+    const edge: GraphEdge = {
+      key,
+      from,
+      to,
+      bearing: normalizeAngle(bearing),
+      lengthM,
+      roadClass,
+      classWeight,
+      restricted,
+    };
+    this.edgeByKey.set(key, edge);
+    this.nodes[from].edges.push(edge);
+    this.edgeCountValue++;
+    return true;
+  }
+
+  nearestNode(lon: number, lat: number, maxDistM = FREE_RIDE.startSnapM): number | null {
+    let best: number | null = null;
+    let bestDist = Infinity;
+    for (const n of this.nodes) {
+      const d = haversine(lon, lat, n.lon, n.lat);
+      if (d > maxDistM || d >= bestDist) continue;
+      if (n.edges.length === 0) continue;
+      best = n.id;
+      bestDist = d;
+    }
+    return best;
+  }
+
+  /** True when the node is close to an edge of the currently loaded tile set. */
+  isAtFrontier(lon: number, lat: number): boolean {
+    if (this.tilesByZoom.size === 0) return false;
+    let zoom = -1;
+    for (const z of this.tilesByZoom.keys()) if (z > zoom) zoom = z;
+    const set = this.tilesByZoom.get(zoom);
+    if (!set) return false;
+    const n = 2 ** zoom;
+    const fx = ((lon + 180) / 360) * n;
+    const rad = (lat * Math.PI) / 180;
+    const fy =
+      ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n;
+    if (!Number.isFinite(fx) || !Number.isFinite(fy)) return false;
+    const tx = Math.floor(fx);
+    const ty = Math.floor(fy);
+    if (!set.has(`${tx}/${ty}`)) return true;
+    const metersPerTile = (40075016.686 * Math.cos(rad)) / n;
+    const margin = Math.max(
+      0.02,
+      Math.min(0.45, FREE_RIDE.frontierMarginM / Math.max(1, metersPerTile)),
+    );
+    const left = fx - tx;
+    const right = tx + 1 - fx;
+    const top = fy - ty;
+    const bottom = ty + 1 - fy;
+    if (left < margin && !set.has(`${tx - 1}/${ty}`)) return true;
+    if (right < margin && !set.has(`${tx + 1}/${ty}`)) return true;
+    if (top < margin && !set.has(`${tx}/${ty - 1}`)) return true;
+    if (bottom < margin && !set.has(`${tx}/${ty + 1}`)) return true;
+    return false;
+  }
+
+  private scoreCandidate(
+    edge: GraphEdge,
+    incomingBearing: number | null,
+    deltaDeg: number,
+  ): number {
+    if (incomingBearing === null) {
+      const northBias = 1 - Math.abs(normalizeAngle(edge.bearing)) / 180;
+      return edge.classWeight + northBias * 0.2;
+    }
+    const straightness = Math.max(0, Math.cos((deltaDeg * Math.PI) / 180));
+    const abs = Math.abs(deltaDeg);
+    const penalty = abs > 120 ? -6 : abs > 90 ? -1.5 : 0;
+    return edge.classWeight + straightness * FREE_RIDE.straightWeight + penalty;
+  }
+
+  forwardCandidates(
+    nodeId: number,
+    prevNodeId: number | null,
+    incomingBearing: number | null,
+  ): BranchCandidate[] {
+    const node = this.node(nodeId);
+    const out: BranchCandidate[] = [];
+    for (const edge of node.edges) {
+      if (edge.restricted) continue;
+      if (prevNodeId !== null && edge.to === prevNodeId) continue;
+      const delta =
+        incomingBearing === null ? 0 : angleDeltaDeg(edge.bearing, incomingBearing);
+      if (incomingBearing !== null && Math.abs(delta) > 150) continue;
+      out.push({
+        edge,
+        deltaDeg: delta,
+        score: this.scoreCandidate(edge, incomingBearing, delta),
+        direction: turnDirection(delta),
+      });
+    }
+    out.sort((a, b) => b.score - a.score || Math.abs(a.deltaDeg) - Math.abs(b.deltaDeg));
+    return out;
+  }
+
+  branchOptions(
+    nodeId: number,
+    prevNodeId: number,
+    incomingBearing: number,
+  ): BranchOptions | null {
+    const candidates = this.forwardCandidates(nodeId, prevNodeId, incomingBearing);
+    if (candidates.length === 0) return null;
+    const auto = candidates[0];
+    const left = candidates.find((c) => c.direction === 'left');
+    const right = candidates.find((c) => c.direction === 'right');
+    return { candidates, auto, left, right };
+  }
+
+  /** Pick a normal forward edge according to auto or an explicit left/right preference. */
+  chooseForward(
+    nodeId: number,
+    prevNodeId: number | null,
+    incomingBearing: number | null,
+    preference: BranchDirection,
+  ): GraphEdge | null {
+    const candidates = this.forwardCandidates(nodeId, prevNodeId, incomingBearing);
+    if (candidates.length === 0) return null;
+    if (preference === 'left') {
+      return candidates.find((c) => c.direction === 'left')?.edge ?? null;
+    }
+    if (preference === 'right') {
+      return candidates.find((c) => c.direction === 'right')?.edge ?? null;
+    }
+    return candidates[0].edge;
+  }
+
+  /** Edge back to the previous node (turnaround), including reverse of a one-way as fallback. */
+  uturnEdge(nodeId: number, prevNodeId: number | null): GraphEdge | null {
+    if (prevNodeId === null) return null;
+    const node = this.node(nodeId);
+    const back = node.edges.find((e) => e.to === prevNodeId);
+    return back ?? null;
+  }
+
+  stats(): { nodes: number; edges: number } {
+    return { nodes: this.nodes.length, edges: this.edgeCountValue };
+  }
+}
+
+export class FreeRider {
+  readonly graph = new MainRoadGraph();
+  private routeData: RouteData | null = null;
+  private pathEdges: PlannedEdge[] = [];
+  private readonly choiceByNode = new Map<number, BranchDirection>();
+  private uturnStreak = 0;
+
+  constructor(
+    private readonly startPoint: LonLat,
+    private readonly startSnapM = FREE_RIDE.startSnapM,
+  ) {}
+
+  get route(): RouteData | null {
+    return this.routeData;
+  }
+
+  get plannedEdges(): readonly PlannedEdge[] {
+    return this.pathEdges;
+  }
+
+  addRoadFeatures(features: readonly RoadFeatureLike[]): number {
+    return this.graph.addFeatures(features);
+  }
+
+  /** Build the initial open-ended route from the nearest major-road node. */
+  start(lookaheadM: number = FREE_RIDE.planAheadM, minDistanceM = 0): boolean {
+    if (this.routeData) return true;
+    const nodeId = this.graph.nearestNode(
+      this.startPoint.lon,
+      this.startPoint.lat,
+      this.startSnapM,
+    );
+    if (nodeId === null) return false;
+
+    const points: TrackPoint[] = [nodePoint(this.graph.node(nodeId))];
+    const edges: Array<{ edge: GraphEdge; fromNode: number; toNode: number }> = [];
+    let current = nodeId;
+    let prevNode: number | null = null;
+    let incomingBearing: number | null = null;
+    let distance = 0;
+    for (let step = 0; step < FREE_RIDE.maxEdgesPerExtend; step++) {
+      const edge = this.graph.chooseForward(current, prevNode, incomingBearing, 'auto');
+      if (!edge) break;
+      const toNode = edge.to;
+      const dest = this.graph.node(toNode);
+      points.push(nodePoint(dest));
+      edges.push({ edge, fromNode: current, toNode });
+      distance += edge.lengthM;
+      prevNode = current;
+      incomingBearing = edge.bearing;
+      current = toNode;
+      if (distance >= lookaheadM) break;
+    }
+    if (edges.length === 0) return false;
+    let route: RouteData;
+    try {
+      route = buildRoute(points, 'free', 'フリー走行');
+    } catch {
+      return false;
+    }
+    if (route.total < minDistanceM) return false;
+    route.openEnded = true;
+    route.elevationFetched = false;
+    this.routeData = route;
+    this.pathEdges = edges.map((item, index) => ({
+      edge: item.edge,
+      fromNode: item.fromNode,
+      toNode: item.toNode,
+      startS: route.cum[index],
+      endS: route.cum[index + 1],
+    }));
+    this.uturnStreak = 0;
+    return true;
+  }
+
+  private appendEdge(edge: GraphEdge, fromNode: number, toNode: number): PlannedEdge {
+    const route = this.routeData;
+    if (!route) throw new Error('フリー走行が開始されていません');
+    const startS = route.total;
+    appendRoutePoints(route, [nodePoint(this.graph.node(toNode))]);
+    const endS = route.total;
+    const planned: PlannedEdge = { edge, fromNode, toNode, startS, endS };
+    this.pathEdges.push(planned);
+    return planned;
+  }
+
+  extendIfNeeded(
+    currentS: number,
+    lookaheadM: number = FREE_RIDE.planAheadM,
+  ): FreeExtendResult {
+    const route = this.routeData;
+    if (!route) return { extended: false, edgesAdded: 0, status: 'not-started', usedUturn: false };
+    let edgesAdded = 0;
+    let usedUturn = false;
+    let status: FreeExtendStatus = 'ok';
+    let steps = 0;
+    while (route.total - currentS < lookaheadM) {
+      if (this.pathEdges.length === 0) {
+        status = 'no-road';
+        break;
+      }
+      if (steps >= FREE_RIDE.maxEdgesPerExtend) break;
+      steps++;
+      const last = this.pathEdges[this.pathEdges.length - 1];
+      const current = last.toNode;
+      const prevNode = last.fromNode;
+      const incomingBearing = last.edge.bearing;
+      const preference = this.choiceByNode.get(current) ?? 'auto';
+      const candidates = this.graph.forwardCandidates(current, prevNode, incomingBearing);
+      // A junction with multiple forward choices is real progress (reset the dead-end
+      // turnaround streak). A forced degree-2 continuation is just retracing the same
+      // dead-end branch and must not reset the cap.
+      if (candidates.length >= 2) this.uturnStreak = 0;
+      let edge: GraphEdge | null = null;
+      if (preference === 'left') edge = candidates.find((c) => c.direction === 'left')?.edge ?? null;
+      else if (preference === 'right') edge = candidates.find((c) => c.direction === 'right')?.edge ?? null;
+      if (!edge) edge = candidates[0]?.edge ?? null;
+      let uturn = false;
+      if (!edge) {
+        const node = this.graph.node(current);
+        // An unloaded tile edge is never turned around automatically: wait for map tiles.
+        if (this.graph.isAtFrontier(node.lon, node.lat)) {
+          status = edgesAdded > 0 ? 'ok' : 'waiting-tiles';
+          break;
+        }
+        edge = this.graph.uturnEdge(current, prevNode);
+        if (!edge) {
+          status = 'no-road';
+          break;
+        }
+        if (this.uturnStreak >= FREE_RIDE.uturnCap) {
+          status = 'uturn-limit';
+          break;
+        }
+        uturn = true;
+      }
+      if (uturn) {
+        this.uturnStreak++;
+        usedUturn = true;
+      }
+      this.appendEdge(edge, current, edge.to);
+      edgesAdded++;
+    }
+    if (usedUturn && edgesAdded > 0 && status === 'ok') status = 'dead-end-uturn';
+    return { extended: edgesAdded > 0, edgesAdded, status, usedUturn };
+  }
+
+  nextBranch(currentS: number): BranchInfo | null {
+    const route = this.routeData;
+    if (!route) return null;
+    for (let i = 0; i + 1 < this.pathEdges.length; i++) {
+      const incoming = this.pathEdges[i];
+      const s = incoming.endS;
+      if (s <= currentS + 0.5) continue;
+      const options = this.graph.branchOptions(
+        incoming.toNode,
+        incoming.fromNode,
+        incoming.edge.bearing,
+      );
+      if (!options || options.candidates.length < 2) continue;
+      const nextEdge = this.pathEdges[i + 1].edge;
+      const chosen =
+        options.candidates.find((c) => c.edge.key === nextEdge.key) ?? options.auto;
+      const preference = this.choiceByNode.get(incoming.toNode) ?? 'auto';
+      return {
+        ...options,
+        nodeId: incoming.toNode,
+        s,
+        distanceM: Math.max(0, s - currentS),
+        incomingBearing: incoming.edge.bearing,
+        chosenEdge: chosen.edge,
+        chosenDirection: chosen.direction,
+        chosenDeltaDeg: chosen.deltaDeg,
+        preference,
+      };
+    }
+    return null;
+  }
+
+  chooseBranch(currentS: number, direction: BranchDirection): BranchChoiceResult {
+    const route = this.routeData;
+    if (!route) return { ok: false, changed: false, reason: 'none' };
+    const info = this.nextBranch(currentS);
+    if (!info) return { ok: false, changed: false, reason: 'none' };
+    if (info.distanceM <= FREE_RIDE.branchLockM) {
+      return { ok: false, changed: false, reason: 'locked' };
+    }
+    if (info.preference === direction) return { ok: true, changed: false };
+    if (direction === 'left' && !info.left) {
+      return { ok: false, changed: false, reason: 'no-route' };
+    }
+    if (direction === 'right' && !info.right) {
+      return { ok: false, changed: false, reason: 'no-route' };
+    }
+    const nextEdges = this.pathEdges.filter((e) => e.endS <= info.s + 0.05);
+    if (
+      nextEdges.length === 0 ||
+      nextEdges[nextEdges.length - 1].toNode !== info.nodeId
+    ) {
+      return { ok: false, changed: false, reason: 'none' };
+    }
+    truncateRouteAt(route, info.s);
+    if (direction === 'auto') this.choiceByNode.delete(info.nodeId);
+    else this.choiceByNode.set(info.nodeId, direction);
+    this.pathEdges = nextEdges;
+    this.uturnStreak = 0;
+    this.extendIfNeeded(currentS, FREE_RIDE.planAheadM);
+    return { ok: true, changed: true };
+  }
+}
+
+export interface FreeCadenceResult {
+  cadence: number;
+  mode: 'cruise' | 'manual' | 'sensor' | 'brake' | 'off';
+}
+
+export function resolveFreeCadence(input: {
+  rawRpm: number;
+  sensorConnected: boolean;
+  cruiseEnabled: boolean;
+  brake: boolean;
+}): FreeCadenceResult {
+  const raw = Number.isFinite(input.rawRpm) ? Math.max(0, input.rawRpm) : 0;
+  if (input.brake) return { cadence: 0, mode: 'brake' };
+  if (input.sensorConnected) return { cadence: raw, mode: 'sensor' };
+  if (raw > FREE_RIDE.manualThresholdRpm) return { cadence: raw, mode: 'manual' };
+  if (input.cruiseEnabled) return { cadence: FREE_RIDE.autoCadenceRpm, mode: 'cruise' };
+  return { cadence: 0, mode: 'off' };
+}
+
+export interface PadControlMemory {
+  leftLatched: boolean;
+  rightLatched: boolean;
+  autoHeld: boolean;
+  cruiseHeld: boolean;
+  pauseHeld: boolean;
+}
+
+export function createPadControlMemory(): PadControlMemory {
+  return {
+    leftLatched: false,
+    rightLatched: false,
+    autoHeld: false,
+    cruiseHeld: false,
+    pauseHeld: false,
+  };
+}
+
+export interface FreePadReading {
+  left: boolean;
+  right: boolean;
+  auto: boolean;
+  cruiseToggle: boolean;
+  brake: boolean;
+  pause: boolean;
+  hasPad: boolean;
+  hasStandard: boolean;
+}
+
+/** Read optional free-ride controls from a standard-mapping gamepad (50ms poll by caller). */
+export function readFreePad(
+  pads: ArrayLike<Gamepad | null | undefined>,
+  memory: PadControlMemory,
+): FreePadReading {
+  let standard: Gamepad | null = null;
+  let hasPad = false;
+  for (let i = 0; i < pads.length; i++) {
+    const pad = pads[i];
+    if (!pad) continue;
+    hasPad = true;
+    if (!standard && pad.mapping === 'standard' && pad.buttons.length >= 10) {
+      standard = pad;
+    }
+  }
+  if (!standard) {
+    memory.leftLatched = false;
+    memory.rightLatched = false;
+    memory.autoHeld = false;
+    memory.cruiseHeld = false;
+    memory.pauseHeld = false;
+    return {
+      left: false,
+      right: false,
+      auto: false,
+      cruiseToggle: false,
+      brake: false,
+      pause: false,
+      hasPad,
+      hasStandard: false,
+    };
+  }
+  const pressed = (i: number): boolean => Boolean(standard.buttons[i]?.pressed);
+  const axis = standard.axes[0] ?? 0;
+  const leftHeld = axis <= -0.6 || pressed(14);
+  const rightHeld = axis >= 0.6 || pressed(15);
+  let left = false;
+  let right = false;
+  if (leftHeld && !memory.leftLatched) {
+    left = true;
+    memory.leftLatched = true;
+  } else if (axis > -0.25 && !pressed(14)) {
+    memory.leftLatched = false;
+  }
+  if (rightHeld && !memory.rightLatched) {
+    right = true;
+    memory.rightLatched = true;
+  } else if (axis < 0.25 && !pressed(15)) {
+    memory.rightLatched = false;
+  }
+  const autoPressed = pressed(2) || pressed(13);
+  const auto = autoPressed && !memory.autoHeld;
+  memory.autoHeld = autoPressed;
+  const cruisePressed = pressed(3);
+  const cruiseToggle = cruisePressed && !memory.cruiseHeld;
+  memory.cruiseHeld = cruisePressed;
+  const pausePressed = pressed(9);
+  const pause = pausePressed && !memory.pauseHeld;
+  memory.pauseHeld = pausePressed;
+  return {
+    left,
+    right,
+    auto,
+    cruiseToggle,
+    brake: pressed(1),
+    pause,
+    hasPad: true,
+    hasStandard: true,
+  };
+}

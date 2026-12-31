@@ -29,6 +29,12 @@
             <button id="btn-seed" type="button" aria-controls="scenario-panel" aria-expanded="false">シナリオ</button>
             <button id="btn-clear" type="button" class="ghost">クリア</button>
           </div>
+          <div class="row">
+            <button id="btn-free-ride" type="button" class="primary">フリー走行（おまかせ）</button>
+          </div>
+          <p class="tiny">
+            終点なしで大通りを自動走行。分岐は ← → / パッド左スティックで選べます（無操作でも進みます）
+          </p>
           <div class="row quick-row">
             <button id="btn-quick-load" type="button">クイック読込</button>
             <span id="quick-status" class="status" aria-live="polite">クイック保存なし</span>
@@ -123,7 +129,7 @@
             <div><label>ケイデンス</label><b id="hud-cad">0</b><span>rpm</span></div>
             <div><label>推定パワー</label><b id="hud-power">0</b><span>W</span></div>
             <div><label>距離</label><b id="hud-dist">0.00</b><span>km</span></div>
-            <div><label>残り</label><b id="hud-rem">0.00</b><span>km</span></div>
+            <div><label id="hud-rem-label">残り</label><b id="hud-rem">0.00</b><span id="hud-rem-unit">km</span></div>
             <div><label>勾配</label><b id="hud-grade">+0.0</b><span>%</span></div>
             <div><label>時間</label><b id="hud-time">00:00</b></div>
           </div>
@@ -314,11 +320,34 @@
           <svg id="profile" class="profile" aria-label="標高プロファイル"></svg>
         </div>
         <div id="demo-hint" class="demo-hint" aria-live="polite">↑ / パッドA を一定リズムでタップ、または長押しでペダル回転（離すと惰性で減速）</div>
+        <div
+          id="free-pause"
+          class="panel free-pause hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="free-pause-title"
+        >
+          <h3 id="free-pause-title">一時停止</h3>
+          <p class="sub">自動で進んでいます。再開すると続きから走ります。</p>
+          <div class="free-pause-grid">
+            <span>パッド</span>
+            <span>A=ペダル / 左スティック・十字左右=分岐 / X=おまかせ / Y=クルーズ / B=ブレーキ / Start=一時停止</span>
+            <span>キーボード</span>
+            <span>↑=ペダル / ← →=分岐 / ↓=おまかせ / C=クルーズ / B=ブレーキ / Space=一時停止</span>
+          </div>
+          <p class="tiny">
+            フリー走行は履歴・クイック保存に残りません。分岐を選ばない場合は大通り優先のおまかせで進みます。
+          </p>
+          <div class="row">
+            <button id="btn-free-resume" type="button" class="primary">再開</button>
+            <button id="btn-free-end" type="button">走行を終える</button>
+          </div>
+        </div>
       </section>
 
       <section id="screen-result" class="screen hidden">
         <div class="panel result">
-          <h2>ゴール</h2>
+          <h2 id="res-title">ゴール</h2>
           <div class="result-grid">
             <div><label>距離</label><b id="res-dist">0.00</b><span>km</span></div>
             <div><label>時間</label><b id="res-time">00:00</b></div>
@@ -330,6 +359,7 @@
           <p class="tiny">
             速度・パワー・距離はケイデンスと仮定モデルからの推定値です（実測はケイデンスと時間のみ）
           </p>
+          <p id="result-hint" class="tiny" role="status" aria-live="polite"></p>
           <div class="row">
             <button id="btn-again" type="button" class="primary">もう一度走る</button>
             <button id="btn-back" type="button">コース設定へ</button>

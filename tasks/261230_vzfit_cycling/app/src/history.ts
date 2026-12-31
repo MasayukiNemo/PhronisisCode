@@ -90,7 +90,8 @@ function isRouteSource(v: unknown): v is RouteSource {
     v === 'osrm' ||
     v === 'seed' ||
     v === 'scenario' ||
-    v === 'fallback'
+    v === 'fallback' ||
+    v === 'free'
   );
 }
 

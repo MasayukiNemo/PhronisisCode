@@ -82,7 +82,12 @@ export class RideEngine {
     this.cadenceSum += this.cadence * dt;
     if (this.s >= this.route.total - 1e-6) {
       this.s = this.route.total;
-      this.finished = true;
+      if (this.route.openEnded) {
+        // Wait for the next free-ride extension; do not pretend to keep a speed while parked.
+        this.v = 0;
+      } else {
+        this.finished = true;
+      }
     }
   }
 

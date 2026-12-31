@@ -72,3 +72,23 @@ export const CAM_LIMITS = {
   lookAhead: { min: 0, max: 40 },
   topPad: { min: 0, max: 600 },
 } as const;
+
+/** Free ride (main-road auto tour, pad-optional). */
+export const FREE_RIDE = {
+  autoCadenceRpm: 70,
+  manualThresholdRpm: 5,
+  branchPromptM: 150,
+  branchLockM: 15,
+  planAheadM: 500,
+  extendBelowM: 380,
+  startSnapM: 300,
+  nodeSnapM: 2.5,
+  exactSnapM: 0.5,
+  frontierMarginM: 120,
+  frontierWaitMs: 2500,
+  uturnCap: 3,
+  maxEdgesPerExtend: 1200,
+  classWeights: { primary: 4, secondary: 3, tertiary: 2, trunk: 3.5 } as Record<string, number>,
+  straightWeight: 1.5,
+  allowedClasses: ['primary', 'secondary', 'tertiary', 'trunk'] as readonly string[],
+} as const;

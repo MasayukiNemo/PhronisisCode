@@ -1,0 +1,377 @@
+import { describe, expect, it } from 'vitest';
+import { FREE_RIDE } from './config';
+import {
+  FreeRider,
+  MainRoadGraph,
+  createPadControlMemory,
+  readFreePad,
+  resolveFreeCadence,
+  type RoadFeatureLike,
+} from './free_ride';
+import { bearingDeg } from './route';
+
+const LAT0 = 35.12;
+const LON0 = 136.94;
+const M_PER_LAT = 111320;
+const M_PER_LON = 111320 * Math.cos((LAT0 * Math.PI) / 180);
+
+function xy(east: number, north: number): [number, number] {
+  return [LON0 + east / M_PER_LON, LAT0 + north / M_PER_LAT];
+}
+
+let seq = 1;
+function line(
+  coords: [number, number][],
+  props: Record<string, unknown> = {},
+  extra: Partial<RoadFeatureLike> = {},
+): RoadFeatureLike {
+  return {
+    id: extra.id ?? seq++,
+    geometry: { type: 'LineString', coordinates: coords },
+    properties: { class: 'primary', ...props },
+    ...(extra.tile ? { tile: extra.tile } : {}),
+  };
+}
+
+function tileFor(lon: number, lat: number, z = 14): { z: number; x: number; y: number } {
+  const n = 2 ** z;
+  const x = Math.floor(((lon + 180) / 360) * n);
+  const rad = (lat * Math.PI) / 180;
+  const y = Math.floor(((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n);
+  return { z, x, y };
+}
+
+function largeGridFeatures(): RoadFeatureLike[] {
+  return [
+    line(
+      [xy(-400, 0), xy(-200, 0), xy(0, 0), xy(200, 0), xy(400, 0), xy(600, 0), xy(800, 0)],
+      { class: 'primary' },
+    ),
+    line([xy(-200, -300), xy(-200, 0), xy(-200, 300)], { class: 'secondary' }),
+    line([xy(200, -300), xy(200, 0), xy(200, 300)], { class: 'tertiary' }),
+    line([xy(400, -300), xy(400, 0), xy(400, 300)], { class: 'secondary' }),
+  ];
+}
+
+function fakePad(options: {
+  axis?: number;
+  pressed?: number[];
+  mapping?: string;
+  buttonCount?: number;
+}): Gamepad {
+  const pressedSet = new Set(options.pressed ?? []);
+  const buttonCount = options.buttonCount ?? 16;
+  const buttons = Array.from({ length: buttonCount }, (_, i) => ({
+    pressed: pressedSet.has(i),
+    touched: pressedSet.has(i),
+    value: pressedSet.has(i) ? 1 : 0,
+  }));
+  return {
+    id: 'fake',
+    mapping: options.mapping ?? 'standard',
+    axes: [options.axis ?? 0],
+    buttons,
+  } as unknown as Gamepad;
+}
+
+describe('MainRoadGraph filtering and construction', () => {
+  it('keeps only major-road line classes and filters access/bicycle/ramp/polygons', () => {
+    const g = new MainRoadGraph();
+    const accepted = [
+      line([xy(0, 0), xy(100, 0)], { class: 'primary' }),
+      line([xy(0, 100), xy(100, 100)], { class: 'trunk' }),
+      line([xy(0, 200), xy(100, 200)], { class: 'secondary', access: 'yes', bicycle: 'designated' }),
+      line([xy(0, 300), xy(100, 300)], { class: 'tertiary', access: 'yes', ramp: '0' }),
+    ];
+    const rejected = [
+      line([xy(0, 400), xy(100, 400)], { class: 'minor' }),
+      line([xy(0, 500), xy(100, 500)], { class: 'service' }),
+      line([xy(0, 600), xy(100, 600)], { class: 'track' }),
+      line([xy(0, 700), xy(100, 700)], { class: 'path' }),
+      line([xy(0, 800), xy(100, 800)], { class: 'motorway' }),
+      line([xy(0, 900), xy(100, 900)], { class: 'primary', ramp: 1 }),
+      line([xy(0, 1000), xy(100, 1000)], { class: 'primary', access: 'no' }),
+      line([xy(0, 1100), xy(100, 1100)], { class: 'primary', bicycle: 'no' }),
+      line([xy(0, 1200), xy(100, 1200)], { class: 'trunk', bicycle: false }),
+      line([xy(0, 1300), xy(100, 1300)], { class: 'primary', access: false }),
+      {
+        id: 999,
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [xy(0, 1400), xy(100, 1400), xy(100, 1500), xy(0, 1400)],
+          ],
+        },
+        properties: { class: 'primary' },
+      } as unknown as RoadFeatureLike,
+    ];
+    const added = g.addFeatures([...accepted, ...rejected]);
+    expect(added).toBe(8); // 4 accepted lines x 2 directions
+    expect(g.edgeCount).toBe(8);
+    expect(g.stats().nodes).toBeGreaterThanOrEqual(8);
+    const classes = new Set(g.nodes.flatMap((n) => n.edges.map((e) => e.roadClass)));
+    expect(classes).toEqual(new Set(['primary', 'trunk', 'secondary', 'tertiary']));
+  });
+
+  it('dedupes duplicate tile features and handles one-way fallback edges', () => {
+    const g = new MainRoadGraph();
+    const coords = [xy(0, 0), xy(120, 0)];
+    const f1 = line(coords, { class: 'primary', oneway: 1 }, { id: 42, tile: { z: 14, x: 1, y: 1 } });
+    const f2 = line(coords, { class: 'primary', oneway: 1 }, { id: 42, tile: { z: 14, x: 2, y: 1 } });
+    g.addFeatures([f1, f2]);
+    expect(g.edgeCount).toBe(2);
+    const west = g.nearestNode(xy(0, 0)[0], xy(0, 0)[1])!;
+    const east = g.nearestNode(xy(120, 0)[0], xy(120, 0)[1])!;
+    expect(g.chooseForward(west, null, null, 'auto')?.to).toBe(east);
+    expect(g.chooseForward(east, west, 90, 'auto')).toBeNull();
+    const back = g.uturnEdge(east, west);
+    expect(back?.to).toBe(west);
+    expect(back?.restricted).toBe(true);
+  });
+
+  it('does not connect grade-separated crossings mid-way, but joins shared endpoints', () => {
+    const g = new MainRoadGraph();
+    g.addFeatures([
+      line([xy(-100, 0), xy(0, 0), xy(100, 0)], { class: 'primary', layer: 0 }),
+      line([xy(0, -100), xy(0, 0), xy(0, 100)], {
+        class: 'primary',
+        brunnel: 'bridge',
+        layer: 1,
+      }),
+    ]);
+    expect(g.stats().nodes).toBe(6);
+    expect(g.edgeCount).toBe(8);
+    const atCenter = g.nodes.filter((n) => Math.abs(n.lon - LON0) < 1e-6 && Math.abs(n.lat - LAT0) < 1e-6);
+    expect(atCenter.length).toBe(2);
+
+    const g2 = new MainRoadGraph();
+    g2.addFeatures([
+      line([xy(-100, 0), xy(0, 0)], { class: 'primary', layer: 0 }),
+      line([xy(0, 0), xy(100, 0)], { class: 'primary', brunnel: 'bridge', layer: 1 }),
+    ]);
+    expect(g2.stats().nodes).toBe(3);
+    expect(g2.edgeCount).toBe(4);
+  });
+
+  it('picks main-road straight as auto and exposes left/right branch options', () => {
+    const g = new MainRoadGraph();
+    g.addFeatures([
+      line([xy(-100, 0), xy(0, 0)], { class: 'primary' }),
+      line([xy(0, 0), xy(100, 0)], { class: 'primary' }),
+      line([xy(0, 0), xy(0, 100)], { class: 'tertiary' }),
+      line([xy(0, 0), xy(0, -100)], { class: 'secondary' }),
+    ]);
+    const center = g.nearestNode(xy(0, 0)[0], xy(0, 0)[1])!;
+    const west = g.nearestNode(xy(-100, 0)[0], xy(-100, 0)[1])!;
+    const east = g.nearestNode(xy(100, 0)[0], xy(100, 0)[1])!;
+    const north = g.nearestNode(xy(0, 100)[0], xy(0, 100)[1])!;
+    const south = g.nearestNode(xy(0, -100)[0], xy(0, -100)[1])!;
+    const incoming = bearingDeg(xy(-100, 0)[0], xy(-100, 0)[1], xy(0, 0)[0], xy(0, 0)[1]);
+    const opts = g.branchOptions(center, west, incoming)!;
+    expect(opts.candidates.length).toBe(3);
+    expect(opts.auto.direction).toBe('straight');
+    expect(opts.auto.edge.to).toBe(east);
+    expect(opts.left?.edge.to).toBe(north);
+    expect(opts.right?.edge.to).toBe(south);
+    expect(g.chooseForward(center, west, incoming, 'left')?.to).toBe(north);
+    expect(g.chooseForward(center, west, incoming, 'right')?.to).toBe(south);
+    expect(g.chooseForward(center, west, incoming, 'auto')?.to).toBe(east);
+  });
+});
+
+describe('FreeRider route planning and branch replanning', () => {
+  it('starts an open-ended route on major roads and plans ahead', () => {
+    const rider = new FreeRider({ lon: LON0, lat: LAT0 });
+    rider.addRoadFeatures(largeGridFeatures());
+    expect(rider.start()).toBe(true);
+    const route = rider.route!;
+    expect(route.source).toBe('free');
+    expect(route.openEnded).toBe(true);
+    expect(route.total).toBeGreaterThan(300);
+    expect(rider.plannedEdges.length).toBeGreaterThan(0);
+  });
+
+  it('locks a branch when close, replans the unridden tail on left, and preserves the prefix', () => {
+    const rider = new FreeRider({ lon: LON0, lat: LAT0 });
+    rider.addRoadFeatures(largeGridFeatures());
+    expect(rider.start()).toBe(true);
+    const route = rider.route!;
+    const info = rider.nextBranch(0);
+    expect(info).not.toBeNull();
+    expect(info!.left).toBeDefined();
+    expect(info!.candidates.length).toBeGreaterThanOrEqual(2);
+    const branchIndex = route.cum.findIndex((c) => Math.abs(c - info!.s) < 0.05);
+
+    const locked = rider.chooseBranch(info!.s - 5, 'right');
+    expect(locked.ok).toBe(false);
+    expect(locked.reason).toBe('locked');
+
+    const prefix = route.points.slice(0, branchIndex + 1).map((p) => ({ ...p }));
+    const leftDest = rider.graph.node(info!.left!.edge.to);
+    const result = rider.chooseBranch(0, 'left');
+    expect(result.ok).toBe(true);
+    expect(result.changed).toBe(true);
+    expect(route.points.slice(0, branchIndex + 1)).toEqual(prefix);
+    expect(
+      route.points
+        .slice(branchIndex + 1)
+        .some((p) => Math.abs(p.lon - leftDest.lon) < 1e-7 && Math.abs(p.lat - leftDest.lat) < 1e-7),
+    ).toBe(true);
+    expect(rider.nextBranch(0)?.preference).toBe('left');
+    // Choosing the same preference again is a no-op.
+    expect(rider.chooseBranch(0, 'left').changed).toBe(false);
+    // Returning to auto restores an auto-planned tail.
+    expect(rider.chooseBranch(0, 'auto').ok).toBe(true);
+    expect(rider.nextBranch(0)?.preference).toBe('auto');
+  });
+
+  it('waits at a tile frontier (never auto-turns) and resumes when the missing tile arrives', () => {
+    const lat = 1;
+    const a: [number, number] = [0.0002, lat];
+    const b: [number, number] = [0.0001, lat];
+    const c: [number, number] = [-0.0001, lat];
+    const tileA = tileFor(a[0], a[1]);
+    const feature1 = line([a, b], { class: 'primary' }, { tile: tileA });
+    const rider = new FreeRider({ lon: a[0], lat: a[1] });
+    rider.addRoadFeatures([feature1]);
+    expect(rider.start()).toBe(true);
+    const before = rider.route!.total;
+    const wait = rider.extendIfNeeded(0, 500);
+    expect(wait.extended).toBe(false);
+    expect(wait.status).toBe('waiting-tiles');
+    const stillWaiting = rider.extendIfNeeded(0, 500);
+    expect(stillWaiting.extended).toBe(false);
+    expect(stillWaiting.status).toBe('waiting-tiles');
+
+    const tileC = tileFor(c[0], c[1]);
+    expect(tileC.x).not.toBe(tileA.x);
+    rider.addRoadFeatures([line([b, c], { class: 'primary' }, { tile: tileC })]);
+    const resumed = rider.extendIfNeeded(0, before + 5);
+    expect(resumed.extended).toBe(true);
+    expect(resumed.usedUturn).toBe(false);
+    expect(resumed.status).toBe('ok');
+    expect(rider.route!.total).toBeGreaterThan(before);
+  });
+
+  it('caps repeated back-and-forth U-turns on a multi-edge dead end', () => {
+    const rider = new FreeRider({ lon: xy(0, 0)[0], lat: xy(0, 0)[1] });
+    rider.addRoadFeatures([line([xy(0, 0), xy(100, 0), xy(200, 0)], { class: 'primary' })]);
+    expect(rider.start()).toBe(true);
+    const first = rider.extendIfNeeded(0, 5000);
+    expect(first.extended).toBe(true);
+    expect(first.usedUturn).toBe(true);
+    expect(first.status).toBe('uturn-limit');
+    expect(first.edgesAdded).toBeLessThan(20);
+    const totalAfterCap = rider.route!.total;
+    const again = rider.extendIfNeeded(0, 5000);
+    expect(again.extended).toBe(false);
+    expect(again.status).toBe('uturn-limit');
+    expect(rider.route!.total).toBeCloseTo(totalAfterCap, 6);
+  });
+
+  it('runs a 10-minute synthetic loop without starving or excessive branch prompts', () => {
+    const features: RoadFeatureLike[] = [
+      line([xy(0, 0), xy(100, 0), xy(200, 0), xy(300, 0), xy(400, 0), xy(500, 0), xy(600, 0)]),
+      line([xy(600, 0), xy(600, 100), xy(600, 200), xy(600, 300), xy(600, 400), xy(600, 500), xy(600, 600)]),
+      line([xy(600, 600), xy(500, 600), xy(400, 600), xy(300, 600), xy(200, 600), xy(100, 600), xy(0, 600)]),
+      line([xy(0, 600), xy(0, 500), xy(0, 400), xy(0, 300), xy(0, 200), xy(0, 100), xy(0, 0)]),
+    ];
+    const rider = new FreeRider({ lon: xy(50, 0)[0], lat: xy(50, 0)[1] });
+    rider.addRoadFeatures(features);
+    expect(rider.start()).toBe(true);
+    const route = rider.route!;
+    const speedMps = (FREE_RIDE.autoCadenceRpm / 60) * 5.6;
+    let s = 0;
+    let starved = 0;
+    let branchPrompts = 0;
+    let uturns = 0;
+    for (let step = 0; step < 1200; step++) {
+      s += (speedMps * 0.5);
+      if (route.total - s < FREE_RIDE.extendBelowM) {
+        const res = rider.extendIfNeeded(s, FREE_RIDE.planAheadM);
+        if (res.usedUturn) uturns++;
+        if (!res.extended && res.status !== 'ok') starved++;
+      }
+      if (route.total - s < 0) starved++;
+      if (rider.nextBranch(s)) branchPrompts++;
+    }
+    expect(s).toBeGreaterThan(3500);
+    expect(starved).toBe(0);
+    expect(uturns).toBe(0);
+    expect(branchPrompts).toBe(0);
+    expect(route.total).toBeGreaterThan(s);
+    expect(route.points.length).toBeGreaterThan(20);
+  });
+});
+
+describe('Free ride cadence and pad controls', () => {
+  it('resolves cruise, manual override, brake, off and sensor priority', () => {
+    expect(
+      resolveFreeCadence({ rawRpm: 0, sensorConnected: false, cruiseEnabled: true, brake: false }),
+    ).toEqual({ cadence: FREE_RIDE.autoCadenceRpm, mode: 'cruise' });
+    expect(
+      resolveFreeCadence({ rawRpm: 90, sensorConnected: false, cruiseEnabled: true, brake: false }),
+    ).toEqual({ cadence: 90, mode: 'manual' });
+    expect(
+      resolveFreeCadence({ rawRpm: 90, sensorConnected: false, cruiseEnabled: true, brake: true }),
+    ).toEqual({ cadence: 0, mode: 'brake' });
+    expect(
+      resolveFreeCadence({ rawRpm: 0, sensorConnected: false, cruiseEnabled: false, brake: false }),
+    ).toEqual({ cadence: 0, mode: 'off' });
+    expect(
+      resolveFreeCadence({ rawRpm: 0, sensorConnected: true, cruiseEnabled: true, brake: false }),
+    ).toEqual({ cadence: 0, mode: 'sensor' });
+    expect(
+      resolveFreeCadence({ rawRpm: 63, sensorConnected: true, cruiseEnabled: true, brake: false }),
+    ).toEqual({ cadence: 63, mode: 'sensor' });
+  });
+
+  it('reads standard pad edges with deadzone, neutral re-arm and brake hold', () => {
+    const memory = createPadControlMemory();
+    const none = readFreePad([null, undefined], memory);
+    expect(none.hasPad).toBe(false);
+    expect(none.left).toBe(false);
+
+    const light = readFreePad([fakePad({ axis: -0.3 })], memory);
+    expect(light.left).toBe(false);
+
+    const left = readFreePad([fakePad({ axis: -0.8 })], memory);
+    expect(left.left).toBe(true);
+    expect(readFreePad([fakePad({ axis: -0.8 })], memory).left).toBe(false);
+    expect(readFreePad([fakePad({ axis: -0.1 })], memory).left).toBe(false);
+    expect(readFreePad([fakePad({ axis: -0.8 })], memory).left).toBe(true);
+
+    const right = readFreePad([fakePad({ axis: 0.9 })], memory);
+    expect(right.right).toBe(true);
+    expect(readFreePad([fakePad({ axis: 0.9 })], memory).right).toBe(false);
+
+    const actions = readFreePad(
+      [fakePad({ pressed: [1, 2, 3, 9] })],
+      memory,
+    );
+    expect(actions.auto).toBe(true);
+    expect(actions.cruiseToggle).toBe(true);
+    expect(actions.pause).toBe(true);
+    expect(actions.brake).toBe(true);
+    const held = readFreePad([fakePad({ pressed: [1, 2, 3, 9] })], memory);
+    expect(held.auto).toBe(false);
+    expect(held.cruiseToggle).toBe(false);
+    expect(held.pause).toBe(false);
+    expect(held.brake).toBe(true);
+  });
+
+  it('ignores non-standard pads for free controls but still reports presence', () => {
+    const memory = createPadControlMemory();
+    const reading = readFreePad(
+      [fakePad({ mapping: '', axis: -1, pressed: [2, 3, 9] })],
+      memory,
+    );
+    expect(reading.hasPad).toBe(true);
+    expect(reading.hasStandard).toBe(false);
+    expect(reading.left).toBe(false);
+    expect(reading.auto).toBe(false);
+    expect(reading.brake).toBe(false);
+    const short = readFreePad([fakePad({ buttonCount: 4, axis: -1 })], memory);
+    expect(short.hasStandard).toBe(false);
+  });
+});

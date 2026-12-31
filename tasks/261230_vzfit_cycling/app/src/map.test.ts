@@ -107,7 +107,16 @@ vi.mock('maplibre-gl', () => {
     addLayer(layer: any) {
       this.layers.push(layer);
     }
-    querySourceFeatures() {
+    querySourceFeatures(_source: string, options?: { sourceLayer?: string }) {
+      if (options?.sourceLayer === 'transportation') {
+        return [
+          {
+            id: 1,
+            properties: { class: 'primary' },
+            geometry: { type: 'LineString', coordinates: [[136.9, 35.12], [136.91, 35.13]] },
+          },
+        ];
+      }
       return [];
     }
     getSky() {
@@ -206,6 +215,33 @@ describe('MapView style-load safety', () => {
     const routeSource = map.sources.get('planned-route');
     expect(routeSource).toBeDefined();
     expect(routeSource.setDataCalls.at(-1).geometry.type).toBe('LineString');
+  });
+
+  it('returns main-road features only after the style is ready', () => {
+    const { view, map } = makeView();
+    expect(view.queryMainRoads()).toEqual([]);
+    map.styleLoaded = true;
+    map.emit('load');
+    const roads = view.queryMainRoads();
+    expect(roads.length).toBe(1);
+    expect((roads[0].properties as { class?: string }).class).toBe('primary');
+  });
+
+  it('updates the ride line for a growing route and clears transit on replan', () => {
+    const { view, map } = makeView();
+    const route = sampleRoute();
+    map.styleLoaded = true;
+    map.emit('load');
+    view.enterRide(route);
+    const routeSource = map.sources.get('planned-route');
+    const transit = map.sources.get('ride-transit');
+    routeSource.setDataCalls.length = 0;
+    transit.setDataCalls.length = 0;
+    view.updateRideRoute(route, route);
+    expect(routeSource.setDataCalls.length).toBe(1);
+    expect(routeSource.setDataCalls[0].geometry.type).toBe('LineString');
+    view.resetRideTransit();
+    expect(transit.setDataCalls.at(-1)).toEqual({ type: 'FeatureCollection', features: [] });
   });
 
   it('enterRide clears an existing transit source before refreshing', () => {

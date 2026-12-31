@@ -6,7 +6,14 @@ export interface TrackPoint {
   ele: number;
 }
 
-export type RouteSource = 'valhalla' | 'brouter' | 'osrm' | 'seed' | 'scenario' | 'fallback';
+export type RouteSource =
+  | 'valhalla'
+  | 'brouter'
+  | 'osrm'
+  | 'seed'
+  | 'scenario'
+  | 'fallback'
+  | 'free';
 
 export interface RouteData {
   name: string;
@@ -20,6 +27,8 @@ export interface RouteData {
   roundTrip?: boolean;
   /** True when elevation was successfully fetched (even if every point is 0 m). */
   elevationFetched?: boolean;
+  /** Free ride: the route grows; reaching the current end does not finish the ride. */
+  openEnded?: boolean;
 }
 
 const EARTH_R = 6371008.8;
@@ -82,6 +91,108 @@ export function buildRoute(
   if (!Number.isFinite(total) || total < 1) throw new Error('ルートの距離がゼロです');
   if (!Number.isFinite(ascent)) throw new Error('標高差を計算できません');
   return { name, source, points, cum, total, ascent };
+}
+
+function validatePoint(p: TrackPoint): void {
+  if (
+    !Number.isFinite(p.lon) ||
+    !Number.isFinite(p.lat) ||
+    !Number.isFinite(p.ele) ||
+    p.lon < -180 ||
+    p.lon > 180 ||
+    p.lat < -90 ||
+    p.lat > 90
+  ) {
+    throw new Error('ルートの座標が不正です');
+  }
+}
+
+/**
+ * Append points to an existing route in place (free ride). Cumulative distances continue from
+ * the current tail; a duplicate seam point within 5 cm is ignored. Returns added distance.
+ */
+export function appendRoutePoints(route: RouteData, newPoints: TrackPoint[]): number {
+  if (newPoints.length === 0) return 0;
+  for (const p of newPoints) validatePoint(p);
+  let start = 0;
+  const tail = route.points[route.points.length - 1];
+  if (!tail) throw new Error('ルートの点が足りません');
+  if (haversine(tail.lon, tail.lat, newPoints[0].lon, newPoints[0].lat) < 0.05) start = 1;
+  if (start >= newPoints.length) return 0;
+  let prev = tail;
+  let cumPrev = route.cum[route.cum.length - 1];
+  if (!Number.isFinite(cumPrev)) cumPrev = route.total;
+  const steps: Array<{ p: TrackPoint; cum: number; ascent: number; dist: number }> = [];
+  let added = 0;
+  let ascentAdded = 0;
+  for (let i = start; i < newPoints.length; i++) {
+    const p = newPoints[i];
+    const dist = haversine(prev.lon, prev.lat, p.lon, p.lat);
+    if (!Number.isFinite(dist)) throw new Error('ルートの距離を計算できません');
+    cumPrev += dist;
+    added += dist;
+    ascentAdded += Math.max(0, p.ele - prev.ele);
+    steps.push({ p, cum: cumPrev, ascent: ascentAdded, dist });
+    prev = p;
+  }
+  for (const step of steps) {
+    route.points.push(step.p);
+    route.cum.push(step.cum);
+  }
+  route.total = cumPrev;
+  route.ascent += ascentAdded;
+  return added;
+}
+
+/**
+ * Truncate the route in place at distance s (used when replanning a free-ride branch ahead
+ * of the rider). Points before s are untouched; cumulative distances stay absolute.
+ */
+export function truncateRouteAt(route: RouteData, s: number): void {
+  const target = Math.max(0, Math.min(route.total, Number.isFinite(s) ? s : route.total));
+  if (target >= route.total - 1e-9) return;
+  let keep = 0;
+  while (keep + 1 < route.points.length && route.cum[keep + 1] <= target + 1e-9) keep++;
+  const points = route.points.slice(0, keep + 1);
+  const cum = route.cum.slice(0, keep + 1);
+  if (target > cum[cum.length - 1] + 1e-9) {
+    points.push(sampleAt(route, target));
+    cum.push(target);
+  }
+  if (points.length < 2) throw new Error('ルートの点が足りません');
+  let ascent = 0;
+  for (let i = 1; i < points.length; i++) {
+    ascent += Math.max(0, points[i].ele - points[i - 1].ele);
+  }
+  route.points = points;
+  route.cum = cum;
+  route.total = target;
+  route.ascent = ascent;
+}
+
+/**
+ * Build a display-only RouteData for the slice [fromS, toS] of a (possibly growing) route.
+ * The returned route's s starts at 0 relative to fromS.
+ */
+export function sliceRouteWindow(route: RouteData, fromS: number, toS: number): RouteData {
+  const from = Math.max(0, Math.min(route.total, Number.isFinite(fromS) ? fromS : 0));
+  const to = Math.max(from, Math.min(route.total, Number.isFinite(toS) ? toS : route.total));
+  const points: TrackPoint[] = [sampleAt(route, from)];
+  for (let i = 0; i < route.points.length; i++) {
+    const cs = route.cum[i];
+    if (cs > from + 0.05 && cs < to - 0.05) points.push({ ...route.points[i] });
+  }
+  if (to > from) points.push(sampleAt(route, to));
+  if (points.length < 2) {
+    // Window too short (e.g. parked start): keep a tiny valid route by sampling forward.
+    const end = Math.min(route.total, from + 1);
+    points.push(sampleAt(route, end));
+  }
+  const window = buildRoute(points, route.source, route.name);
+  if (route.roundTrip) window.roundTrip = true;
+  if (route.elevationFetched !== undefined) window.elevationFetched = route.elevationFetched;
+  if (route.openEnded) window.openEnded = true;
+  return window;
 }
 
 /** Interpolated position at distance s (meters) along the route. */

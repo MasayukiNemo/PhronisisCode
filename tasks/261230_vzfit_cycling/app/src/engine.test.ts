@@ -119,6 +119,16 @@ describe('RideEngine', () => {
     expect(r.s).toBeCloseTo(route.total, 6);
   });
 
+  it('does not finish an open-ended free-ride route at its current end', () => {
+    const route = shortRoute();
+    route.openEnded = true;
+    const e = new RideEngine(route);
+    for (let i = 0; i < 1500; i++) e.update(MODEL.stepSec, 90);
+    expect(e.s).toBeCloseTo(route.total, 6);
+    expect(e.finished).toBe(false);
+    expect(e.v).toBe(0);
+  });
+
   it('reuses the sampled position while s is unchanged and refreshes it after moving/reset', () => {
     const e = new RideEngine(shortRoute());
     const p0 = e.position();
