@@ -81,6 +81,12 @@ describe('isRideCulledLayer', () => {
     for (const layer of kept) expect(isRideCulledLayer(layer), String(layer.id)).toBe(false);
   });
 
+  it('keeps anonymous layers untouched (no id to judge)', () => {
+    expect(isRideCulledLayer({ type: 'symbol' })).toBe(false);
+    expect(isRideCulledLayer({ type: 'line' })).toBe(false);
+    expect(isRideCulledLayer({ id: 123, type: 'line' })).toBe(false);
+  });
+
   it('culls labels, tunnels, minor land use, paths, rails and secondary bridge variants', () => {
     const culled = [
       { id: 'poi_r20', type: 'symbol' },
