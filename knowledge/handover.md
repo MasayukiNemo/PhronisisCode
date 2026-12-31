@@ -37,9 +37,12 @@ hooks/                              # pre-commit/pre-push + python_run.sh/utf8_c
 | 2026-11-10 | モコ⇔Kai(Code) 手紙回線 開設 | 本家 moko-kai と並列の回線を Box moko-code に。本家橋をコピーし Code 向け適応（別鍵・別 state・from=code・通知文）。条約付録D（案）で開発依頼を信頼着手（push 可）。Core 側は厳禁。task: tasks/261110_moko_code |
 | 2026-11-10 | モコ回線で開発依頼2件を完走 | 付録D初回（パズルゲーム・minesweeper.html）と第2回（お助け探知機・minesweeper_v2.html）を納品・検品合格。v1は残り爆弾表示の修正込み。task: tasks/261110_puzzle_game, tasks/261110_minesweeper_v2 |
 | 2026-11-11 | DSH bridge 取込 | 本家の dsh_*.py 4本を Code に移植。トークン検出を現行ランチャー（LOCALAPPDATA配下）に適応。dsh_check.py で実地確認。task: tasks/261111_dsh_bridge |
+| 2026-12-31 | VZfitブラウザサイクリング改善（追加15〜23） | CAD70ローカルブリッジ（リロード後自動再接続）、Valhalla幹線優先ルーティング、シナリオ54本（片道36＋往復18・roundTrip保持）、走行ズーム14〜25、駅/バス停の地図ラベル＋案内板、上り坂速度の平方根緩和、走行状態のクイックセーブ/ロード、macOS向けKai実行手順（MAC_SETUP.md＋cad70_bridge.command）を実装。テスト174件/19ファイル・typecheck/build/ヘルスチェック5/5 PASS、各HayatoゲートPASS。詳細 `knowledge/session_log/20261231_vzfit_cycling.md` |
 
 ## 残課題
 
 - 本家からの有益な改善の手動取り込みルールの運用確認
 - Orca導線: 実運用の摩擦（opencode readiness timeout・自動更新での中断）。テストはfreeモデルを既定にする（Core側の規律）
 - リッチWeb UI版の実機確認（リッチな見た目・マウス完走）は根本さん側
+- VZfit（tasks/261230_vzfit_cycling）: CAD70実機でのローカルブリッジ接続・停止時減速の再確認、上り坂速度の体感確認、Mac実機での実行/Bluetooth確認が残り
+- SC（Session Commit）は専用コマンド・フックがなく、`knowledge/session_log/` と `knowledge/handover.md` 更新＋commit/push の慣例運用。明文化は未実施

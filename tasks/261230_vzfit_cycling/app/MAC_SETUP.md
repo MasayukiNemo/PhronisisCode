@@ -4,6 +4,7 @@
 
 ## 0. 前提
 
+- リポジトリ全体の Mac 初期構築（git clone・hooks の有効化・opencode の起動）は `setup/mac_handover.md` を参照する。この文書は VZfit アプリを Mac で動かすための手順
 - macOS（Apple Silicon / Intel のどちらでも可）
 - Node.js `^20.19.0` または `>=22.12.0`（Vite 8 の要件。Node 22 LTS 推奨）: `node -v`
 - Python 3.9 以上: `python3 --version`
