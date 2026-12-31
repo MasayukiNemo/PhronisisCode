@@ -183,10 +183,30 @@ describe('BleCadenceSensor reconnect loop', () => {
     await vi.advanceTimersByTimeAsync(1000);
     device.characteristic.emit(cscNotification(11, 2024)); // 1 rev in 1 s -> 60 rpm
     expect(sensor.read()).toBeCloseTo(60, 5);
-    await vi.advanceTimersByTimeAsync(2400); // 2.4 s since last notify
+    await vi.advanceTimersByTimeAsync(2100); // within 2.2x the 1 s revolution interval
     expect(sensor.read()).toBeCloseTo(60, 5);
-    await vi.advanceTimersByTimeAsync(200); // 2.6 s -> stale
+    await vi.advanceTimersByTimeAsync(200); // 2.3 s since last crank movement -> stale
     expect(sensor.read()).toBe(0);
+  });
+
+  it('goes to 0 rpm when notifications continue without new crank revolutions', async () => {
+    const { sensor, device } = setup();
+    await sensor.startWait();
+    await vi.advanceTimersByTimeAsync(0);
+    device.characteristic.emit(cscNotification(10, 1000));
+    await vi.advanceTimersByTimeAsync(1000);
+    device.characteristic.emit(cscNotification(11, 2024)); // 60 rpm
+    expect(sensor.read()).toBeCloseTo(60, 5);
+    // CAD70 keeps notifying while stopped, but crank rev/time stay unchanged.
+    for (let i = 0; i < 5; i++) {
+      await vi.advanceTimersByTimeAsync(500);
+      device.characteristic.emit(cscNotification(11, 2024));
+    }
+    expect(sensor.read()).toBe(0);
+    // Pedaling again recovers cadence.
+    await vi.advanceTimersByTimeAsync(500);
+    device.characteristic.emit(cscNotification(12, 3048));
+    expect(sensor.read()).toBeGreaterThan(0);
   });
 
   it('remembers the device and treats a cancelled chooser as idle', async () => {

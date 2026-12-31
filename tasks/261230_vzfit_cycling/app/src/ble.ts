@@ -61,6 +61,10 @@ export class BleCadenceSensor implements CadenceSource {
   private readonly calc = new CadenceCalculator();
   private lastNotify = 0;
   private lastRpm = 0;
+  /** Timestamp/interval of actual crank revolutions (notifications alone must not hold rpm). */
+  private lastMoveAt = 0;
+  private lastMoveIntervalMs = 0;
+  private lastCrankRev: number | null = null;
   private autoReconnect = false;
   private loopToken = 0;
   private remembered: RememberedDevice | null = readRememberedDevice();
@@ -244,9 +248,7 @@ export class BleCadenceSensor implements CadenceSource {
       }
       this.characteristic = ch;
       ch.addEventListener('characteristicvaluechanged', this.onValue);
-      this.calc.reset();
-      this.lastNotify = 0;
-      this.lastRpm = 0;
+      this.resetCadence();
       await ch.startNotifications();
       if (token !== this.loopToken) {
         if (this.characteristic === ch) {
@@ -284,6 +286,15 @@ export class BleCadenceSensor implements CadenceSource {
     }
   }
 
+  private resetCadence(): void {
+    this.calc.reset();
+    this.lastNotify = 0;
+    this.lastRpm = 0;
+    this.lastMoveAt = 0;
+    this.lastMoveIntervalMs = 0;
+    this.lastCrankRev = null;
+  }
+
   private readonly onValue = (event: Event): void => {
     const target = event.target as BluetoothRemoteGATTCharacteristic;
     if (!target.value) return;
@@ -291,8 +302,19 @@ export class BleCadenceSensor implements CadenceSource {
     if (sample.crankRev === undefined || sample.crankTime === undefined) return;
     const now = performance.now();
     if (this.lastNotify > 0 && now - this.lastNotify > MODEL.cadenceTimeoutMs) {
-      this.calc.reset();
+      // Long gap: treat the next sample as a fresh baseline.
+      this.resetCadence();
+      this.lastMoveAt = now;
     }
+    if (this.lastCrankRev !== null && sample.crankRev !== this.lastCrankRev) {
+      const interval = now - this.lastMoveAt;
+      if (interval > 0 && interval <= MODEL.cadenceTimeoutMs) this.lastMoveIntervalMs = interval;
+      this.lastMoveAt = now;
+    } else if (this.lastCrankRev === null) {
+      this.lastMoveAt = now;
+      this.lastMoveIntervalMs = 0;
+    }
+    this.lastCrankRev = sample.crankRev;
     const rpm = this.calc.push(sample);
     if (rpm !== null) this.lastRpm = rpm;
     this.lastNotify = now;
@@ -302,8 +324,7 @@ export class BleCadenceSensor implements CadenceSource {
     if (this.state !== 'connected') return;
     this.characteristic?.removeEventListener('characteristicvaluechanged', this.onValue);
     this.characteristic = null;
-    this.lastRpm = 0;
-    this.lastNotify = 0;
+    this.resetCadence();
     if (this.autoReconnect && this.knownDevice) {
       const device = this.knownDevice;
       const token = ++this.loopToken;
@@ -315,8 +336,16 @@ export class BleCadenceSensor implements CadenceSource {
 
   read(): number {
     if (this.state !== 'connected') return 0;
-    if (this.lastNotify === 0) return 0;
-    if (performance.now() - this.lastNotify > MODEL.cadenceTimeoutMs) return 0;
+    if (this.lastNotify === 0 || this.lastMoveAt === 0) return 0;
+    const now = performance.now();
+    // Silence always times out at 2.5s. If notifications keep arriving without a new crank
+    // revolution (CAD70 does this while stopped), expire based on the last revolution interval.
+    if (now - this.lastNotify > MODEL.cadenceTimeoutMs) return 0;
+    const moveTimeout =
+      this.lastMoveIntervalMs > 0
+        ? Math.min(MODEL.cadenceTimeoutMs, Math.max(1000, this.lastMoveIntervalMs * 2.2))
+        : MODEL.cadenceTimeoutMs;
+    if (now - this.lastMoveAt > moveTimeout) return 0;
     return this.lastRpm;
   }
 
@@ -352,9 +381,7 @@ export class BleCadenceSensor implements CadenceSource {
         this.characteristic = null;
       }
       this.device = null;
-      this.lastRpm = 0;
-      this.lastNotify = 0;
-      this.calc.reset();
+      this.resetCadence();
       if (device) {
         device.removeEventListener('gattserverdisconnected', this.onDisconnected);
         if (device.gatt?.connected) device.gatt.disconnect();

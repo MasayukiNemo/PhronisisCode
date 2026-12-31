@@ -11,12 +11,12 @@
   - 規約遵守: ユーザー操作時のみ生成、平均10回/分・1req/s 以下、IndexedDB 直近20件キャッシュ、シードコース同梱
 - 標高・勾配: BRouter の標高を 50〜100m 平滑化、前方 50〜100m 平均勾配、±15% クランプ
 - 進行状態: 累積距離 s の1次元のみ。位置・方位・勾配・残距離は Route から関数で導出。固定ステップ 1/30s
-- センサー: Web Bluetooth 直呼び（navigator.bluetooth）。CSC 0x1816 / 0x2A5B を startNotifications。初回通知は基準として破棄。EMA τ=0.8s、0〜240rpm クランプ（推定パワーは160rpmで頭打ち）、2.5秒無通知で 0rpm。キーボードデモを同じ CadenceSource インターフェースで実装
+- センサー: Web Bluetooth 直呼び（navigator.bluetooth）。CSC 0x1816 / 0x2A5B を startNotifications。初回通知は基準として破棄。EMA τ=0.8s（下降は τ=0.35s）、0〜240rpm クランプ（推定パワーは160rpmで頭打ち）、2.5秒無通知で 0rpm。通知が続いてもクランク回転数が変わらなければ直近の回転間隔×2.2（1.0〜2.5秒）で 0rpm（回転イベント基準の鮮度判定）。キーボードデモを同じ CadenceSource インターフェースで実装
 - 走行モデル（推定・純粋関数）
   - P = 200 × min(cad,160)/100 W（cad=0 で 0）
   - F_res = m·g·sinθ + Crr·m·g·cosθ + 0.5·ρ·CdA·v²、m=85, Crr=0.005, CdA=0.40, ρ=1.2, g=9.81
   - 平衡速度 v_eq: P/v = F_res を [0.1, 25] m/s で数値解（P=0 かつ登りは 0）
-  - 慣性: dv/dt = (v_eq − v)/τ、加速 τ=1.2s、惰性 τ=2.5s。v<0.5km/h かつ cad=0 で v=0 クランプ
+  - 慣性: dv/dt = (v_eq − v)/τ、加速 τ=1.2s、惰性 τ=1.2s（停止時の減速を速く。ケイデンス下降 τ=0.35s）。v<0.5km/h かつ cad=0 で v=0 クランプ
   - モデル A（v=(cad/60)×D_eff）を差し替え用に保持。定数は config 1箇所に集約し説明パネルと共有
 - 画面: Setup（地図クリックで始点→終点、プレビュー、センサー接続/デモ切替、シードコース）→ Ride（追従地図＋HUD＋標高プロファイル＋モデル説明パネル）→ Result（数値表示のみ）
 - View 境界: RideScreen は View インターフェース（update({pos, heading, s, speed}) / dispose）にのみ依存。MVP は MapFollowView、将来 StreetViewView を差し替え可能

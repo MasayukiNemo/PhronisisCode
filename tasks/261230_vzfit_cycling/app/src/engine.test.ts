@@ -62,6 +62,15 @@ describe('RideEngine', () => {
     expect(fast.v).toBeCloseTo(12.0, 1);
   });
 
+  it('drops cadence quickly and slows noticeably within a few seconds after pedaling stops', () => {
+    const e = new RideEngine(shortRoute());
+    for (let i = 0; i < 300; i++) e.update(MODEL.stepSec, 90);
+    const v0 = e.v;
+    for (let i = 0; i < 90; i++) e.update(MODEL.stepSec, 0); // 3 s of coasting
+    expect(e.cadence).toBeLessThan(1);
+    expect(e.v).toBeLessThan(v0 * 0.3);
+  });
+
   it('reuses the sampled position while s is unchanged and refreshes it after moving/reset', () => {
     const e = new RideEngine(shortRoute());
     const p0 = e.position();

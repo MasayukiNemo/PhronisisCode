@@ -52,7 +52,10 @@ export class RideEngine {
     const raw = Number.isFinite(rawCadenceRpm)
       ? Math.max(0, Math.min(240, rawCadenceRpm))
       : 0;
-    const k = 1 - Math.exp(-dt / MODEL.cadenceEmaTauSec);
+    // Rise smoothly while pedaling, but fall quickly when pedaling stops so the ride
+    // responds promptly instead of holding speed like a motorcycle.
+    const tau = raw < this.cadence ? MODEL.cadenceDropTauSec : MODEL.cadenceEmaTauSec;
+    const k = 1 - Math.exp(-dt / tau);
     this.cadence += (raw - this.cadence) * k;
     if (this.cadence < 0.05) this.cadence = 0;
 

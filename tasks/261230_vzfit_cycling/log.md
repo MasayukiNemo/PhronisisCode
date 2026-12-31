@@ -59,6 +59,8 @@
 
 | 2026-12-31 | 根本さん「神々も使って軽量化を探ってみよう」: 神々招集（Artemis検証計画、Gaia設計、Hermes MapLibre 6.23.1仕様、Daedalusコードホットパス）。CPUプロファイル12秒（dev/情景/軽量/30fps/5km#1/矢印デモ）でGC 550ms・getGamepads 113ms・updateCamera 128ms・MapLibre WebGL/getProjectionDataが主。実測: 描画環境はIntel Iris Xe ANGLE D3D11（SwiftShaderではない）。building-3d非表示/高さフィルタ12・20mでredraw時間に明確な差なし、setSourceTileLodParams(16,1.0)は可視タイル19→17のみ。採用: engine.positionのsキャッシュ、gamepad 50msスロットル、updateRideのpadding同梱＋topPad整数化＋数値状態比較、地名キャッシュ再取得制限（250m or 空結果1秒）＋nameフィルタ、MapコンストラクタpixelRatio直接指定・renderWorldCopies/validateStyle/refreshExpiredTiles無効・transition 0ms、innerHeight resizeキャッシュ、rider will-change:transform。不採用: 建物OFF/高さLOD、情景sky/fog撤去、LODパラメータ、建物スケール補間撤去（以前のスムース要望）、ソースmaxzoom13、minimap Canvas2D化、setup rAF停止、解像度0.5追加 | typecheck・テスト139件（16ファイル、engine positionキャッシュとsensors 50msポーリングのテスト追加）・build PASS、コードヘルス5/5 PASS。dev実測: 停車中1.5秒redraw 0回、走行中median redraw 6.9ms/p95 15.8ms、地名（関田名古屋線/瑞穂区 下山町二丁目 付近）取得、simple/scenery切替、HUD・勾配・速度追従、新規コンソールエラー0。変更後CPUプロファイル（8.6秒走行）: idle 3.06s・program 0.91s・GC 0.43s（秒あたりGCは45.8→50.0msで有意差なし、時間長が異なるため参考値）でgetGamepads/updateCameraは上位30から消失。MetisレビューP0/P1なし（P2: ensureFeatureCachesのREADME記載整合・position読み取り専用コメント・pixelRatio判定を反映） |
 
+| 2026-12-31 | 根本さん実機報告「CAD70の電池を買って試したが、ペダルを回すのをやめても速度が落ちない。オートバイみたい」: 原因は(1)CSC通知が同じクランク回転数のまま届き続けるとonValueがlastNotifyを更新するため、CadenceCalculatorがnullを返してもlastRpmが残り続ける（2）停止判定2.5秒＋ケイデンス下降τ0.8秒＋惰性τ2.5秒で減速開始が遅い。修正: BleCadenceSensorにlastMoveAt/lastMoveIntervalMs/lastCrankRevを追加し、鮮度は「クランク回転数が変化した時刻」基準に。通知が続いても回転数が変わらなければ直近回転間隔×2.2（1.0〜2.5秒）で0rpm、無通知2.5秒でも0rpm。config: cadenceDropTauSec=0.35、tauCoastSec=2.5→1.2。engine.updateはケイデンス下降時のみτ0.35sを使用 | typecheck・テスト141件（16ファイル）・build PASS、コードヘルス5/5 PASS。ble.test: 60rpmで回転間隔1秒→2.1秒後は60、2.3秒後は0。同じ回転数の通知を5回受け続けても0になり、再び回転すると復帰。engine.test: 90rpmから停止して3秒でケイデンス<1・速度<開始の30%。README/brief/plan更新（2.5秒無通知、回転イベント基準タイムアウト、下降τ0.35、惰性τ1.2） |
+
 ### 招集記録
 
 - Hermes: 未知の外部 API（Web Bluetooth、公開ルーティング、地図タイル、ストリートビュー）の事実確認が必要
@@ -74,6 +76,7 @@
 - 2026-12-31 勾配の体感: Yuna（B照合: 下りpitchの死・ゼロ近傍ゲイン・速度線の実効不足・消失点固定・zoom-out過剰）・Hayato（設計刺突、実測で取捨）・Metis（実装レビュー）。6神は不招集（既存カメラとMapLibreの範囲内、外部APIの新規調査なし、単一方式）
 - 2026-12-31 CPU張り付き対策・低fps選択: 既存ループのpacing拡張・同一状態skip・DOM書き込み削減のみで、外部API/新規ライブラリなし。6神・Metisは不招集（性能修正で実測検証可能）、Hayato最終ゲートで確認
 - 2026-12-31 軽量化探索（神々）: Artemis（検証計画）・Gaia（設計案）・Hermes（MapLibre 6.23.1仕様・LOD/pixelRatio/overzoom調査）・Daedalus（コードホットパス・実装案）を招集。Kaiが4神の出力を統合し、Athenaは不招集（統合経路が単一・Kaiが直接統合）。Metis実装レビュー・Hayato最終ゲートを実施
+- 2026-12-31 CAD70停止時減速の修正12: 小規模なバグ修正（既存BLE/エンジンの状態判定と定数）で、実機報告とfake CSC通知テストで原因・修正が明確なため6神・Metisは不招集、Hayato最終ゲートで確認
 
 ### 技術疎通メモ（Hermes）
 
@@ -83,7 +86,7 @@
 
 ## 自己検証（80%とは brief.md 成功基準の必須項目に対するテスト/手動確認の通過率）
 
-- 必須項目数: 6 / 通過数: 5 / 通過率: 83%（未確認は必須1の CAD70 実機のみ）。追加要望「シンプル／情景の切替」「走行ガイド（現在地・方位・交差点）」「走行画面の軽量化」「フレームレート安定化（30fps）」「タッチして戻るループ除去」「シナリオ再生成」「OSRMフォールバック」「1漕ぎの進み設定」「勾配の体感（地平線表現を複合キューに拡張）」「CPU張り付き対策（60/30/20/15/10fps・同一フレームredraw省略・HUD5Hz）」「追加軽量化（神々探索: positionキャッシュ・gamepad50ms・padding jumpTo同梱・Map設定・地名キャッシュ制限）」は確認済み → 全17項目中16通過（94%）
+- 必須項目数: 6 / 通過数: 5 / 通過率: 83%（未確認は必須1の CAD70 実機のみ）。追加要望「シンプル／情景の切替」「走行ガイド（現在地・方位・交差点）」「走行画面の軽量化」「フレームレート安定化（30fps）」「タッチして戻るループ除去」「シナリオ再生成」「OSRMフォールバック」「1漕ぎの進み設定」「勾配の体感（地平線表現を複合キューに拡張）」「CPU張り付き対策（60/30/20/15/10fps・同一フレームredraw省略・HUD5Hz）」「追加軽量化（神々探索: positionキャッシュ・gamepad50ms・padding jumpTo同梱・Map設定・地名キャッシュ制限）」「CAD70停止時の速度低下（回転イベント基準タイムアウト・下降τ0.35・惰性τ1.2）」は確認済み → 全18項目中17通過（94%）
 - 検証方法:
   - 成功基準1（CAD70 BLE ±5rpm・2.5秒0rpm・再接続・逆回転記録）: 未確認。接続UI・CSCパーサ・ユニットテスト（csc.test.ts・ble.test.ts）は実装済み。実機確認待ち
   - 成功基準2（始点終点→ルート10秒以内・フォールバック）: BRouter 生成・描画・20秒タイムアウト→直線フォールバックをブラウザ確認済み。シナリオ36本は焼き込み読込
@@ -101,8 +104,9 @@
   - 追加要件9（勾配の体感）: gradefeel.test.ts 4件（平坦・デッドバンド±0.4%・NaNで中立、1.2%でs≈0.31と地平線約-49.5px、3%でs≈0.78、5%/50%の飽和と地平線最大160px、登りpitch -s×4°・下りはbase維持・下限60°クランプ・基準がCAM_LIMITS外（グライド開始のpitch40/zoom16）は素通し、登りzoom+0.12/下りzoom-0.25と差分側クランプ、NaN・不正パラメータで0、デッドバンド直上は|<1px|）。model.test から旧地平線テストを gradefeel へ移設（137件）。ブラウザdev実測: 5km#1走行で登りでpad→128、pitch→85.0、zoom→24.791、HUD grade-up、下りでpad277→408、pitch88、zoom24.66→24.45、HUD grade-down、速度31→56km/h。ライダーYは上余白逆補正（pitch分最大約20px）。開始グライドはpitch40/zoom16を保持して57.5/19.18へ推移。速度線は描画負荷のため撤去（active時にrAFが2秒で4回→撤去後は走行中fps25〜39・median16.7〜33.3ms）。建物はride視点のsource featuresが78〜267件、building-3d表示/非表示で有意なFPS差なし（buildingはmaxzoom14でrideでは非表示、building-3dのみ描画）
   - 追加要件10（CPU張り付き対策・低fps選択）: quality.test の ride frame rate を60/30/20/15/10の5値対応に更新（各fpsの保存・読込、45/120拒否、既定30、storage例外）。ブラウザdev実測（情景・軽量・5km#1）: 視点パネルのfpsボタン5個がactive/aria-pressedを同期し、10fpsクリックでlocalStorage `vzfit.rideFps.v1`='10'を確認。停車中1.6秒のmap.redraw呼び出し0回（HUD時間は進行）、走行中2秒のredrawは30fps設定42回→10fps設定18回、10fpsでも速度43.6km/h・勾配-4.5%で走行継続、新規コンソールエラー0
   - 追加要件11（神々探索の追加軽量化）: engine.test に positionのsキャッシュ（同sで同一参照・更新後とreset後に再計算）、sensors.test に getGamepads 50msポーリング（同タイミング3回で1回、60ms後2回目）を追加し139件。ブラウザdev実測（情景・軽量・30fps・5km#1）: 停車中1.5秒のredraw 0回、走行中redraw 6.9ms中央値/p95 15.8ms、地名（関田名古屋線/瑞穂区 下山町二丁目 付近）取得、simple/scenery切替（背景色・sky復元）、HUD/速度/勾配追従、新規コンソールエラー0。CPUプロファイル: 変更前12秒（GC 550ms、getGamepads 113ms、updateCamera 128ms）→変更後8.6秒（idle 3.06s、program 0.91s、GC 0.43s、getGamepads/updateCameraは上位30から消失。時間長が異なるため秒あたりGCは45.8→50.0msで有意差なし、参考値）。不採用: 建物OFF/高さフィルタ（redraw時間に明確な差なし）、LOD(19→17タイル)、情景sky/fog撤去、建物スケール補間撤去、ソースmaxzoom13、minimap Canvas2D化、解像度0.5追加
-  - 自動テスト: 139件 PASS（16ファイル）、typecheck PASS、build PASS、code_health_check 5/5 PASS
-  - 未完: CAD70 実機での通し検証（T1/T7）
+  - 修正12（CAD70実機報告: 停止しても速度が落ちない）: ble.test のタイムアウトテストを回転イベント基準（回転間隔1秒→2.1秒で60rpm維持、2.3秒で0）に更新し、同回転数の通知を5回受け続けても0rpm・再回転で復帰するテストを追加。engine.test に90rpmから3秒停止でケイデンス<1・速度<開始の30%を追加（141件）。ブラウザ確認はプレビュー再読込後に実機CAD70で根本さん確認待ち（ロジックはfake CSC通知とfake timerで検証）
+  - 自動テスト: 141件 PASS（16ファイル）、typecheck PASS、build PASS、code_health_check 5/5 PASS
+  - 未完: CAD70 実機での通し検証（T1/T7、停止時減速の実機再確認を含む）
 
 ## Hayatoゲート結果（4点バイナリ判定）
 
@@ -126,6 +130,8 @@
 - 2026-12-31 CPU張り付き対策・低fpsの最終ゲート: WARN（BLOCKなし・完了可）。1.仕様逸脱=PASS（追加10の4点がコード/README/brief/logで一致、137件・typecheck再実行PASS、不採用3案の理由記録あり）。2.致命傷=PASS（redraw skipはstyleReady時のみキー保存・enterRide/leaveRideでリセット・スタイル再読込経路なし、低fpsのfixed-stepはguard8で余裕・完了判定とゲームパッド入力は毎rAF、[data-fps]配線とミニ地図初期化も問題なし）。3.手続き=PASS。4.軌跡=WARN（軽微2行）: plan.mdの旧フレームレート記述とlog.md自己検証の「30/60保存」が現行と矛盾→planを5段階/1秒と整合する記述に整理し、logを「60/30/20/15/10保存」に修正済み
 
 - 2026-12-31 神々探索の追加軽量化の最終ゲート: PASS（BLOCK/WARNなし）。1.仕様逸脱=PASS（追加11の6項目がコード/README/brief/plan/logで一致、139件・typecheck再実行PASS）。2.致命傷=PASS（jumpTo paddingの内部挙動・hasRideStateリセット・数値比較9項目・positionキャッシュ・gamepad初期-Infinityと押下エッジ・Mapオプション副作用を確認）。3.手続き=PASS（Artemis/Gaia/Hermes/Daedalus招集、Athena不招集理由、Kai統合、MetisレビューP0/P1なし・P2反映、自己検証17項目16通過94%）。4.軌跡=PASS（軽微任意: CPUプロファイルは時間長が異なるため秒あたりGC45.8→50.0msで有意差なしと注記）
+
+- 2026-12-31 CAD70停止時減速（修正12）の最終ゲート: PASS（BLOCK/WARNなし）。1.仕様逸脱=PASS（回転イベント基準の鮮度・間隔×2.2を1.0〜2.5sにクランプ・無通知2.5s維持・cadenceDropTauSec0.35・tauCoastSec1.2・attach/onDisconnected/disconnectのresetを確認、141件・typecheck再実行PASS）。2.致命傷=PASS（初回/長時間ギャップ後、同一回転数周期通知、16bitラップ、逆回転、通知途絶、切断時reset、engine下降τ0.35/上昇τ0.8/惰性1.2・3秒停止テスト成立を確認）。3.手続き=PASS（招集記録・自己検証141件・18項目中17通過94%・実機再確認待ち明記）。4.軌跡=PASS（原因と対策・数値の整合）。既知の限界: 回転間隔2.5秒超（目安24rpm未満）は2.5秒タイムアウトで0（仕様と整合）
 
 ## エスカレーション
 
