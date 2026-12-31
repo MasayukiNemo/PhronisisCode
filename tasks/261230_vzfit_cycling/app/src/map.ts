@@ -53,7 +53,17 @@ export class MapView {
   private riderSvg: SVGElement | null = null;
   private lastRiderOffsetPx: number | null = null;
   /** Last applied ride-camera state; identical frames skip jumpTo/redraw (idle CPU saving). */
-  private lastRideKey: string | null = null;
+  private hasRideState = false;
+  private lastRideLon = 0;
+  private lastRideLat = 0;
+  private lastRideHeading = 0;
+  private lastCenterLon = 0;
+  private lastCenterLat = 0;
+  private lastRidePitch = 0;
+  private lastRideZoom = 0;
+  private lastRideTop = 0;
+  private lastRideOffset = 0;
+  private lastFeatureQueryAt = 0;
   private styleReady = false;
   private pendingRoute: RouteData | null = null;
   private clickHandler: ((p: LonLat) => void) | null = null;
@@ -61,7 +71,6 @@ export class MapView {
   private extrusionLayerIds: string[] = [];
   private requestedBuildingScale: number | null = null;
   private appliedBuildingScale: number | null = null;
-  private lastPaddingTop = -1;
   private readonly container: HTMLElement;
   private mode: MapMode;
   private readonly scenery: SceneryController;
@@ -76,7 +85,7 @@ export class MapView {
   private rideHiddenLayers: Array<{ id: string; visibility: 'visible' | 'none' }> = [];
   private rideLayersHidden = false;
 
-  constructor(container: HTMLElement, initialMode: MapMode = 'simple') {
+  constructor(container: HTMLElement, initialMode: MapMode = 'simple', pixelRatio?: number) {
     this.container = container;
     this.mode = initialMode;
     container.classList.toggle('map-scenery', initialMode === 'scenery');
@@ -92,6 +101,17 @@ export class MapView {
       attributionControl: { compact: true },
       // No tile/label fade animations: avoids extra repaint frames between camera updates.
       fadeDuration: 0,
+      ...(pixelRatio !== undefined && pixelRatio > 0 ? { pixelRatio } : {}),
+      // Single-city ride view: skip world copies and style validation overhead.
+      renderWorldCopies: false,
+      validateStyle: false,
+      // Expired tiles are not refetched mid-ride (avoids surprise parse bursts).
+      refreshExpiredTiles: false,
+      // Liberty's 300ms paint/sky/light transitions keep repainting after UI toggles.
+      transformStyle: (_previous, next) => ({
+        ...next,
+        transition: { duration: 0, delay: 0 },
+      }),
     });
     this.scenery = new SceneryController({
       hasLayer: (id) => Boolean(this.map.getLayer(id)),
@@ -210,19 +230,27 @@ export class MapView {
 
   private ensureFeatureCaches(lon: number, lat: number): void {
     // `sourcedata` fires repeatedly during a ride, and querySourceFeatures() clones every
-    // loaded feature (~8ms per layer). Only rebuild when the cache is empty or the rider
-    // has moved far enough that new z14 tiles around them are relevant.
-    const empty = this.cachedRoads.length === 0 || this.cachedPlaces.length === 0;
+    // loaded feature (~8ms per layer). Rebuild only after moving far enough for new z14 tiles
+    // (or retry an empty result at most once per second while stationary).
     const moved =
       !this.cacheCenter ||
       haversine(this.cacheCenter.lon, this.cacheCenter.lat, lon, lat) >= MapView.CACHE_REFRESH_M;
-    if (!this.featuresDirty || (!empty && !moved)) return;
+    const now = performance.now();
+    const empty =
+      (this.cachedRoads.length === 0 || this.cachedPlaces.length === 0) &&
+      now - this.lastFeatureQueryAt >= 1000;
+    if (!this.featuresDirty || (!moved && !empty)) return;
+    this.lastFeatureQueryAt = now;
     try {
+      const hasName: FilterSpecification = ['has', 'name'];
       this.cachedRoads = roadsFromFeatures(
-        this.map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation_name' }),
+        this.map.querySourceFeatures('openmaptiles', {
+          sourceLayer: 'transportation_name',
+          filter: hasName,
+        }),
       );
       this.cachedPlaces = placesFromFeatures(
-        this.map.querySourceFeatures('openmaptiles', { sourceLayer: 'place' }),
+        this.map.querySourceFeatures('openmaptiles', { sourceLayer: 'place', filter: hasName }),
       );
       this.featuresDirty = false;
       this.cacheCenter = { lon, lat };
@@ -306,7 +334,6 @@ export class MapView {
   }
 
   private resetToOverview(): void {
-    this.lastPaddingTop = -1;
     this.map.jumpTo({
       pitch: 0,
       bearing: 0,
@@ -391,7 +418,7 @@ export class MapView {
     this.endMarker = null;
     this.ensureRouteLayers();
     this.setRouteData(lineFeature(route));
-    this.lastRideKey = null;
+    this.hasRideState = false;
     if (!this.riderMarker) {
       const el = document.createElement('div');
       el.className = 'rider';
@@ -422,28 +449,51 @@ export class MapView {
     /** Vertical pixel offset applied to the rider icon so it stays put while the horizon moves. */
     riderOffsetPx = 0,
   ): void {
-    const top = Math.max(0, topPaddingPx);
+    const top = Math.round(Math.max(0, topPaddingPx));
     // When stopped (or otherwise unchanged), skip MapLibre camera updates and the synchronous
     // redraw entirely: the biggest CPU cost in ride mode is the WebGL draw, which is wasted
     // when every projected pixel would be identical to the previous frame.
-    const key = `${rider.lon}|${rider.lat}|${heading}|${center.lon}|${center.lat}|${pitch}|${zoom}|${top}|${riderOffsetPx}`;
-    if (this.styleReady && key === this.lastRideKey) return;
-    if (this.styleReady) this.lastRideKey = key;
+    if (
+      this.styleReady &&
+      this.hasRideState &&
+      this.lastRideLon === rider.lon &&
+      this.lastRideLat === rider.lat &&
+      this.lastRideHeading === heading &&
+      this.lastCenterLon === center.lon &&
+      this.lastCenterLat === center.lat &&
+      this.lastRidePitch === pitch &&
+      this.lastRideZoom === zoom &&
+      this.lastRideTop === top &&
+      this.lastRideOffset === riderOffsetPx
+    ) {
+      return;
+    }
+    if (this.styleReady) {
+      this.hasRideState = true;
+      this.lastRideLon = rider.lon;
+      this.lastRideLat = rider.lat;
+      this.lastRideHeading = heading;
+      this.lastCenterLon = center.lon;
+      this.lastCenterLat = center.lat;
+      this.lastRidePitch = pitch;
+      this.lastRideZoom = zoom;
+      this.lastRideTop = top;
+      this.lastRideOffset = riderOffsetPx;
+    }
     this.riderMarker?.setLngLat([rider.lon, rider.lat]);
     if (this.riderSvg && riderOffsetPx !== this.lastRiderOffsetPx) {
       this.lastRiderOffsetPx = riderOffsetPx;
       this.riderSvg.style.transform =
         Math.abs(riderOffsetPx) < 0.05 ? '' : `translateY(${riderOffsetPx.toFixed(1)}px)`;
     }
-    if (top !== this.lastPaddingTop) {
-      this.lastPaddingTop = top;
-      this.map.setPadding({ top, bottom: 0, left: 0, right: 0 });
-    }
+    // Apply camera and top padding in one jumpTo so padding changes do not trigger two camera
+    // applications/event bursts per frame.
     this.map.jumpTo({
       center: [center.lon, center.lat],
       bearing: heading,
       pitch,
       zoom,
+      padding: { top, bottom: 0, left: 0, right: 0 },
     });
     // Render synchronously in the same animation frame as the camera update. Without this,
     // MapLibre schedules its paint on the *next* vsync, so a slow frame slips by 2 vsyncs
@@ -457,7 +507,7 @@ export class MapView {
     this.riderMarker = null;
     this.riderSvg = null;
     this.lastRiderOffsetPx = null;
-    this.lastRideKey = null;
+    this.hasRideState = false;
     this.resetToOverview();
     this.map.getCanvas().style.cursor = 'crosshair';
     this.setInteractive(true);

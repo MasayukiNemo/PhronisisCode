@@ -148,6 +148,29 @@ describe('KeyboardCadenceSource', () => {
     source.dispose();
   });
 
+  it('polls navigator.getGamepads at most every 50ms', () => {
+    now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    let calls = 0;
+    win = fakeWindow();
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('navigator', {
+      getGamepads: () => {
+        calls++;
+        return [];
+      },
+    });
+    const source = new KeyboardCadenceSource(90);
+    source.read();
+    source.read();
+    source.read();
+    expect(calls).toBe(1);
+    now += 60;
+    source.read();
+    expect(calls).toBe(2);
+    source.dispose();
+  });
+
   it('supports gamepad A button tap and hold', () => {
     now = 1000;
     vi.spyOn(performance, 'now').mockImplementation(() => now);

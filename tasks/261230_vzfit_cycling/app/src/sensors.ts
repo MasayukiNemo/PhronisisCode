@@ -62,6 +62,17 @@ export class KeyboardCadenceSource implements CadenceSource {
   private tapIntervals: number[] = [];
   private mode: DemoInputMode = 'idle';
   private outputRpm = 0;
+  private lastPadPollAt = -Infinity;
+  private padPressedCache = false;
+
+  /** navigator.getGamepads() is relatively costly on Windows; poll at most every 50ms. */
+  private pollPad(now: number): boolean {
+    if (now - this.lastPadPollAt >= 50) {
+      this.lastPadPollAt = now;
+      this.padPressedCache = gamepadPedalPressed(readGamepads());
+    }
+    return this.padPressedCache;
+  }
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
     if (e.code !== 'ArrowUp') return;
@@ -123,7 +134,7 @@ export class KeyboardCadenceSource implements CadenceSource {
 
   read(): number {
     const now = performance.now();
-    const pad = gamepadPedalPressed(readGamepads());
+    const pad = this.pollPad(now);
     if (pad && !this.padDown) {
       this.padDown = true;
       this.padDownAt = now;

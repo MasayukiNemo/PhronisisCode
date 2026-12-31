@@ -21,6 +21,9 @@ export class RideEngine {
   /** Meters advanced per pedal revolution on flat ground (user setting). */
   developmentM: number;
   private cadenceSum = 0;
+  /** Cached position for the current s so repeated per-frame callers reuse one sample. */
+  private cachedPos: RoutePoint | null = null;
+  private cachedPosS = -1;
 
   constructor(route: RouteData, developmentM: number = DEVELOPMENT.defaultM) {
     this.route = route;
@@ -38,6 +41,8 @@ export class RideEngine {
     this.finished = false;
     this.maxV = 0;
     this.cadenceSum = 0;
+    this.cachedPos = null;
+    this.cachedPosS = -1;
     this.grade = gradeAt(this.route, 0, MODEL.gradeWindowM, MODEL.gradeClamp, this.hasElevation);
   }
 
@@ -68,8 +73,12 @@ export class RideEngine {
     }
   }
 
+  /** Cached per s while stopped/same frame: callers must treat the returned object as read-only. */
   position(): RoutePoint {
-    return pointAt(this.route, this.s);
+    if (this.cachedPos && this.cachedPosS === this.s) return this.cachedPos;
+    this.cachedPosS = this.s;
+    this.cachedPos = pointAt(this.route, this.s);
+    return this.cachedPos;
   }
 
   get averageCadence(): number {

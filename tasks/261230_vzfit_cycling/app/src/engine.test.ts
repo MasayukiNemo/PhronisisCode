@@ -61,4 +61,16 @@ describe('RideEngine', () => {
     expect(slow.v).toBeCloseTo(6.0, 1);
     expect(fast.v).toBeCloseTo(12.0, 1);
   });
+
+  it('reuses the sampled position while s is unchanged and refreshes it after moving/reset', () => {
+    const e = new RideEngine(shortRoute());
+    const p0 = e.position();
+    expect(e.position()).toBe(p0);
+    for (let i = 0; i < 90; i++) e.update(MODEL.stepSec, 90);
+    const p1 = e.position();
+    expect(p1).not.toBe(p0);
+    expect(p1.lat).toBeGreaterThan(p0.lat);
+    e.reset();
+    expect(e.position().lat).toBeCloseTo(p0.lat, 6);
+  });
 });

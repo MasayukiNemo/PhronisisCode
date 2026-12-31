@@ -57,6 +57,8 @@
 | 2026-12-31 | 根本さん「まだ内部演算のフレームレートが高すぎるかもしれない。20フレームや15フレーム、10フレームも選べるようにしよう」「CPUが上限に張り付かない対策がほかにないか見てほしい」: (1) フレームレートを60/30/20/15/10の5段階に拡張（既定30、`vzfit.rideFps.v1`、視点パネルのボタン5個、seg-row折返し）(2) MapView.updateRideに同一状態キーを追加し、停車中など前フレームと投影が同一ならjumpTo・同期redrawを省略 (3) HUD更新を200ms（5Hz）に間引き、setTextでtextContent差分書き込み、プロファイル更新もs不変なら省略 (4) ミニ地図更新を1秒間隔・同位置同ズームならskip。探索して不採用: 3D建物の距離カリング（MapLibre APIに無く距離依存フィルタ不可、ride視点の建物source featuresは78〜267件・building-3d表示/非表示で有意差なし）、解像度下げ（GPU寄りでCPU削減効果薄）、rAFのsetInterval化（rAF自体は軽量、ゲームパッド入力を毎rAF読む安定性を優先） | typecheck・テスト137件・build PASS、コードヘルス5/5 PASS。dev実測（情景・軽量・5km#1）: fpsボタン5個のactive/aria同期・10fpsクリックでlocalStorage='10'、停車中1.6秒のmap.redraw 0回（HUD時間は進行）、走行中2秒のredrawは30fps設定42回→10fps設定18回、10fpsでも速度43.6km/h・勾配-4.5%で追従継続、新規コンソールエラー0 |
 | 2026-12-31 | 根本さん「今パットでやってるが、秒間3コマぐらいなきがするぞ」「見えないもしくはとおい建物を描画しすぎていないか」: 原因は下り速度線オーバーレイ。preview(4173)実測で速度線active時にrAFが2秒で4回まで停止し、速度線をdisplay:noneにすると回復。repeating-conic-gradient＋mask-image＋160%フルスクリーン2枚＋transformアニメの描画負荷がこの環境で致命的だった。速度線を撤去（index.htmlの#ride-speedlines、style.cssの関連CSS/keyframes/reduced-motion、main.tsのopacity/active/--vp-shift/import、gradefeel.tsのspeedLineOpacityとパラメータ、テストの速度線テスト）。建物はMapLibreが画面内タイルのみ描画しており、ride視点で建物source featuresは78〜267件、building-3d表示/非表示のFPS差は明確でなく主因ではない（buildingレイヤはmaxzoom14でrideでは非表示、building-3dのみ）。 | typecheck・テスト137件（16ファイル）・build PASS、コードヘルス5/5 PASS。速度線撤去後のdev実測（情景・軽量・30fps・5km#1）: 平地/登りでfps38.9・median16.7ms、下り高速でfps25.6〜median33.3ms（旧速度線active時は2秒で4frame）。preview(4173)を新ビルドでリロード済み・エラー0 |
 
+| 2026-12-31 | 根本さん「神々も使って軽量化を探ってみよう」: 神々招集（Artemis検証計画、Gaia設計、Hermes MapLibre 6.23.1仕様、Daedalusコードホットパス）。CPUプロファイル12秒（dev/情景/軽量/30fps/5km#1/矢印デモ）でGC 550ms・getGamepads 113ms・updateCamera 128ms・MapLibre WebGL/getProjectionDataが主。実測: 描画環境はIntel Iris Xe ANGLE D3D11（SwiftShaderではない）。building-3d非表示/高さフィルタ12・20mでredraw時間に明確な差なし、setSourceTileLodParams(16,1.0)は可視タイル19→17のみ。採用: engine.positionのsキャッシュ、gamepad 50msスロットル、updateRideのpadding同梱＋topPad整数化＋数値状態比較、地名キャッシュ再取得制限（250m or 空結果1秒）＋nameフィルタ、MapコンストラクタpixelRatio直接指定・renderWorldCopies/validateStyle/refreshExpiredTiles無効・transition 0ms、innerHeight resizeキャッシュ、rider will-change:transform。不採用: 建物OFF/高さLOD、情景sky/fog撤去、LODパラメータ、建物スケール補間撤去（以前のスムース要望）、ソースmaxzoom13、minimap Canvas2D化、setup rAF停止、解像度0.5追加 | typecheck・テスト139件（16ファイル、engine positionキャッシュとsensors 50msポーリングのテスト追加）・build PASS、コードヘルス5/5 PASS。dev実測: 停車中1.5秒redraw 0回、走行中median redraw 6.9ms/p95 15.8ms、地名（関田名古屋線/瑞穂区 下山町二丁目 付近）取得、simple/scenery切替、HUD・勾配・速度追従、新規コンソールエラー0。変更後CPUプロファイル（8.6秒走行）: idle 3.06s・program 0.91s・GC 0.43s（秒あたりGCは45.8→50.0msで有意差なし、時間長が異なるため参考値）でgetGamepads/updateCameraは上位30から消失。MetisレビューP0/P1なし（P2: ensureFeatureCachesのREADME記載整合・position読み取り専用コメント・pixelRatio判定を反映） |
+
 ### 招集記録
 
 - Hermes: 未知の外部 API（Web Bluetooth、公開ルーティング、地図タイル、ストリートビュー）の事実確認が必要
@@ -71,6 +73,7 @@
 - 2026-12-31 情景版切替: Hermes は既存の MapLibre 仕様を node_modules の d.ts と実行時確認で済ませ不招集、Gaia/Artemis/Athena は単一方式で明確なため不招集
 - 2026-12-31 勾配の体感: Yuna（B照合: 下りpitchの死・ゼロ近傍ゲイン・速度線の実効不足・消失点固定・zoom-out過剰）・Hayato（設計刺突、実測で取捨）・Metis（実装レビュー）。6神は不招集（既存カメラとMapLibreの範囲内、外部APIの新規調査なし、単一方式）
 - 2026-12-31 CPU張り付き対策・低fps選択: 既存ループのpacing拡張・同一状態skip・DOM書き込み削減のみで、外部API/新規ライブラリなし。6神・Metisは不招集（性能修正で実測検証可能）、Hayato最終ゲートで確認
+- 2026-12-31 軽量化探索（神々）: Artemis（検証計画）・Gaia（設計案）・Hermes（MapLibre 6.23.1仕様・LOD/pixelRatio/overzoom調査）・Daedalus（コードホットパス・実装案）を招集。Kaiが4神の出力を統合し、Athenaは不招集（統合経路が単一・Kaiが直接統合）。Metis実装レビュー・Hayato最終ゲートを実施
 
 ### 技術疎通メモ（Hermes）
 
@@ -80,7 +83,7 @@
 
 ## 自己検証（80%とは brief.md 成功基準の必須項目に対するテスト/手動確認の通過率）
 
-- 必須項目数: 6 / 通過数: 5 / 通過率: 83%（未確認は必須1の CAD70 実機のみ）。追加要望「シンプル／情景の切替」「走行ガイド（現在地・方位・交差点）」「走行画面の軽量化」「フレームレート安定化（30fps）」「タッチして戻るループ除去」「シナリオ再生成」「OSRMフォールバック」「1漕ぎの進み設定」「勾配の体感（地平線表現を複合キューに拡張）」「CPU張り付き対策（60/30/20/15/10fps・同一フレームredraw省略・HUD5Hz）」は確認済み → 全16項目中15通過（93%）
+- 必須項目数: 6 / 通過数: 5 / 通過率: 83%（未確認は必須1の CAD70 実機のみ）。追加要望「シンプル／情景の切替」「走行ガイド（現在地・方位・交差点）」「走行画面の軽量化」「フレームレート安定化（30fps）」「タッチして戻るループ除去」「シナリオ再生成」「OSRMフォールバック」「1漕ぎの進み設定」「勾配の体感（地平線表現を複合キューに拡張）」「CPU張り付き対策（60/30/20/15/10fps・同一フレームredraw省略・HUD5Hz）」「追加軽量化（神々探索: positionキャッシュ・gamepad50ms・padding jumpTo同梱・Map設定・地名キャッシュ制限）」は確認済み → 全17項目中16通過（94%）
 - 検証方法:
   - 成功基準1（CAD70 BLE ±5rpm・2.5秒0rpm・再接続・逆回転記録）: 未確認。接続UI・CSCパーサ・ユニットテスト（csc.test.ts・ble.test.ts）は実装済み。実機確認待ち
   - 成功基準2（始点終点→ルート10秒以内・フォールバック）: BRouter 生成・描画・20秒タイムアウト→直線フォールバックをブラウザ確認済み。シナリオ36本は焼き込み読込
@@ -97,7 +100,8 @@
   - 追加要件8（勾配の地平線表現）: model.test に horizonOffsetForGrade（0、±6%→∓80px、±50%→∓160pxでクランプ、NaN→0、引数変更）。ブラウザで上余白を250→410→90へ動かしても .rider svg の画面Yが709で固定されること（逆補正）、実走行で grade +0.5%→topPad 243.1、-3.6%→290.7 と変化しライダーYが723〜724でほぼ固定のままであることを確認（追加9でgradefeel.ts / gradefeel.test.tsへ移設・拡張）
   - 追加要件9（勾配の体感）: gradefeel.test.ts 4件（平坦・デッドバンド±0.4%・NaNで中立、1.2%でs≈0.31と地平線約-49.5px、3%でs≈0.78、5%/50%の飽和と地平線最大160px、登りpitch -s×4°・下りはbase維持・下限60°クランプ・基準がCAM_LIMITS外（グライド開始のpitch40/zoom16）は素通し、登りzoom+0.12/下りzoom-0.25と差分側クランプ、NaN・不正パラメータで0、デッドバンド直上は|<1px|）。model.test から旧地平線テストを gradefeel へ移設（137件）。ブラウザdev実測: 5km#1走行で登りでpad→128、pitch→85.0、zoom→24.791、HUD grade-up、下りでpad277→408、pitch88、zoom24.66→24.45、HUD grade-down、速度31→56km/h。ライダーYは上余白逆補正（pitch分最大約20px）。開始グライドはpitch40/zoom16を保持して57.5/19.18へ推移。速度線は描画負荷のため撤去（active時にrAFが2秒で4回→撤去後は走行中fps25〜39・median16.7〜33.3ms）。建物はride視点のsource featuresが78〜267件、building-3d表示/非表示で有意なFPS差なし（buildingはmaxzoom14でrideでは非表示、building-3dのみ描画）
   - 追加要件10（CPU張り付き対策・低fps選択）: quality.test の ride frame rate を60/30/20/15/10の5値対応に更新（各fpsの保存・読込、45/120拒否、既定30、storage例外）。ブラウザdev実測（情景・軽量・5km#1）: 視点パネルのfpsボタン5個がactive/aria-pressedを同期し、10fpsクリックでlocalStorage `vzfit.rideFps.v1`='10'を確認。停車中1.6秒のmap.redraw呼び出し0回（HUD時間は進行）、走行中2秒のredrawは30fps設定42回→10fps設定18回、10fpsでも速度43.6km/h・勾配-4.5%で走行継続、新規コンソールエラー0
-  - 自動テスト: 137件 PASS（16ファイル）、typecheck PASS、build PASS、code_health_check 5/5 PASS
+  - 追加要件11（神々探索の追加軽量化）: engine.test に positionのsキャッシュ（同sで同一参照・更新後とreset後に再計算）、sensors.test に getGamepads 50msポーリング（同タイミング3回で1回、60ms後2回目）を追加し139件。ブラウザdev実測（情景・軽量・30fps・5km#1）: 停車中1.5秒のredraw 0回、走行中redraw 6.9ms中央値/p95 15.8ms、地名（関田名古屋線/瑞穂区 下山町二丁目 付近）取得、simple/scenery切替（背景色・sky復元）、HUD/速度/勾配追従、新規コンソールエラー0。CPUプロファイル: 変更前12秒（GC 550ms、getGamepads 113ms、updateCamera 128ms）→変更後8.6秒（idle 3.06s、program 0.91s、GC 0.43s、getGamepads/updateCameraは上位30から消失。時間長が異なるため秒あたりGCは45.8→50.0msで有意差なし、参考値）。不採用: 建物OFF/高さフィルタ（redraw時間に明確な差なし）、LOD(19→17タイル)、情景sky/fog撤去、建物スケール補間撤去、ソースmaxzoom13、minimap Canvas2D化、解像度0.5追加
+  - 自動テスト: 139件 PASS（16ファイル）、typecheck PASS、build PASS、code_health_check 5/5 PASS
   - 未完: CAD70 実機での通し検証（T1/T7）
 
 ## Hayatoゲート結果（4点バイナリ判定）
@@ -120,6 +124,8 @@
 - 2026-12-31 勾配の体感の最終ゲート: WARN（BLOCKなし）。1.仕様逸脱=PASS（追加9の式・定数がコード/テスト/README/briefで一致、138件・typecheck再実行PASS）。2.致命傷=WARN: gradePitchFor/gradeZoomForが基準値ごとCAM_LIMITSにクランプし、開始グライドのpitch40/zoom16が60/17.5に切り上がる実バグ→クランプを差分側へ移し、基準が範囲外なら素通しに修正（回帰テスト追加）。3.手続き=PASS（招集記録・自己検証・status更新）。4.軌跡=PASS（軽微）: 「36km/hで最大opacity0.32」は不正確→「速度係数は24〜36km/hで立ち上がり、opacity上限0.32は急勾配s≈1で到達」に統一文言修正。修正後の再検証を実施（plan.mdの速度線上限定義も統一）。修正後再確認: Hayato PASS（クランプ修正の回帰テスト・文言統一・138件/typecheck PASS）
 
 - 2026-12-31 CPU張り付き対策・低fpsの最終ゲート: WARN（BLOCKなし・完了可）。1.仕様逸脱=PASS（追加10の4点がコード/README/brief/logで一致、137件・typecheck再実行PASS、不採用3案の理由記録あり）。2.致命傷=PASS（redraw skipはstyleReady時のみキー保存・enterRide/leaveRideでリセット・スタイル再読込経路なし、低fpsのfixed-stepはguard8で余裕・完了判定とゲームパッド入力は毎rAF、[data-fps]配線とミニ地図初期化も問題なし）。3.手続き=PASS。4.軌跡=WARN（軽微2行）: plan.mdの旧フレームレート記述とlog.md自己検証の「30/60保存」が現行と矛盾→planを5段階/1秒と整合する記述に整理し、logを「60/30/20/15/10保存」に修正済み
+
+- 2026-12-31 神々探索の追加軽量化の最終ゲート: PASS（BLOCK/WARNなし）。1.仕様逸脱=PASS（追加11の6項目がコード/README/brief/plan/logで一致、139件・typecheck再実行PASS）。2.致命傷=PASS（jumpTo paddingの内部挙動・hasRideStateリセット・数値比較9項目・positionキャッシュ・gamepad初期-Infinityと押下エッジ・Mapオプション副作用を確認）。3.手続き=PASS（Artemis/Gaia/Hermes/Daedalus招集、Athena不招集理由、Kai統合、MetisレビューP0/P1なし・P2反映、自己検証17項目16通過94%）。4.軌跡=PASS（軽微任意: CPUプロファイルは時間長が異なるため秒あたりGC45.8→50.0msで有意差なしと注記）
 
 ## エスカレーション
 

@@ -445,11 +445,19 @@ let mapQuality: MapQuality = loadMapQuality();
 let developmentM: number = loadDevelopment();
 /** Smoothed grade used for horizon/pitch/zoom cues. */
 let gradeNow = 0;
+/** Cached viewport height; avoids reading layout (window.innerHeight) every render frame. */
+let viewportHeight = window.innerHeight;
+window.addEventListener('resize', () => {
+  viewportHeight = window.innerHeight;
+});
 let rideFps: RideFps = loadRideFps();
 /** Timestamp of the last ride render; used to pace frames at rideFps (default 30fps). */
 let lastRideRenderAt = 0;
-const mapView = new MapView($('map'), mapMode);
-mapView.setPixelRatio(pixelRatioForQuality(mapQuality, window.devicePixelRatio));
+const mapView = new MapView(
+  $('map'),
+  mapMode,
+  pixelRatioForQuality(mapQuality, window.devicePixelRatio),
+);
 const minimap = new MiniMap($('minimap'), $('minimap-map'));
 const sensor = new BleCadenceSensor();
 const wakeLock = new ScreenWakeLock();
@@ -950,12 +958,13 @@ function updateCamera(): void {
   // Clamp the effective look-ahead so the rider stays visible above the profile bar.
   const metersPerPx =
     (MERCATOR_M_PER_PX_Z0 * Math.cos((pos.lat * Math.PI) / 180)) / Math.pow(2, zoom);
-  const maxLookAhead = Math.max(0.2, window.innerHeight * LOOKAHEAD_SCREEN_FRACTION * metersPerPx);
+  const maxLookAhead = Math.max(0.2, viewportHeight * LOOKAHEAD_SCREEN_FRACTION * metersPerPx);
   const effectiveLook = Math.min(camNow.lookAhead, maxLookAhead);
   const look = sampleAt(route, Math.min(route.total, engine.s + effectiveLook));
   const basePad = camNow.topPad;
   const horizonShift = horizonOffsetForGrade(gradeNow);
-  const topPad = Math.max(0, Math.min(740, basePad + horizonShift));
+  // Integer top padding: sub-pixel grade changes do not need a new camera state.
+  const topPad = Math.round(Math.max(0, Math.min(740, basePad + horizonShift)));
   // Padding shifts map content (and the rider) by shift/2; counter-shift the rider icon so
   // only the horizon/scene moves vertically with the slope.
   const appliedShift = topPad - basePad;
