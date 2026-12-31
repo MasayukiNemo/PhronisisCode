@@ -6,7 +6,7 @@
 4. [x] 実装2: `hooks/handover_check.py` 修正（upstream解決、新規handover行のみsession_log照合、`.opencode`パス、UTF-8安定）
 5. [x] 実装3: 参照更新（`AGENTS.md`、`.opencode/rules/phronisis_code.md`、`shared/phronisis_code/orchestration_flow_code.md`、`docs/orca/README.md`、`knowledge/handover.md`）＋`evolution_log.md` 記録
 6. [x] 検証: hook実行、`scripts/code_health_check.py --no-color`、既存テスト（app: 174件）、Hayatoレビュー（WARN→必須4件反映→再確認PASS）
-7. [ ] タスクcommit/push → 新しいSC手順でSC（`knowledge/session_log/20261231_sc_protocol.md`＋handover更新）
+7. [x] タスクcommit/push（940245b）→ 新しいSC手順でSC（`knowledge/session_log/20261231_sc_protocol.md`＋handover更新。SCコミットは別コミット）
 
 ## 検証項目
 
