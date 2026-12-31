@@ -138,9 +138,14 @@ export class MiniMap {
   }
 
   update(lon: number, lat: number, zoom: number): void {
+    const same =
+      this.lastCenter !== null &&
+      this.lastCenter[0] === lon &&
+      this.lastCenter[1] === lat &&
+      this.zoom === zoom;
     this.lastCenter = [lon, lat];
     this.zoom = zoom;
-    if (!this.visible || !this.map || !this.ready) return;
+    if (!this.visible || !this.map || !this.ready || same) return;
     this.marker?.setLngLat([lon, lat]);
     this.map.jumpTo({ center: [lon, lat], zoom });
   }

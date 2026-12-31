@@ -52,6 +52,8 @@ export class MapView {
   private riderMarker: Marker | null = null;
   private riderSvg: SVGElement | null = null;
   private lastRiderOffsetPx: number | null = null;
+  /** Last applied ride-camera state; identical frames skip jumpTo/redraw (idle CPU saving). */
+  private lastRideKey: string | null = null;
   private styleReady = false;
   private pendingRoute: RouteData | null = null;
   private clickHandler: ((p: LonLat) => void) | null = null;
@@ -389,6 +391,7 @@ export class MapView {
     this.endMarker = null;
     this.ensureRouteLayers();
     this.setRouteData(lineFeature(route));
+    this.lastRideKey = null;
     if (!this.riderMarker) {
       const el = document.createElement('div');
       el.className = 'rider';
@@ -419,13 +422,19 @@ export class MapView {
     /** Vertical pixel offset applied to the rider icon so it stays put while the horizon moves. */
     riderOffsetPx = 0,
   ): void {
+    const top = Math.max(0, topPaddingPx);
+    // When stopped (or otherwise unchanged), skip MapLibre camera updates and the synchronous
+    // redraw entirely: the biggest CPU cost in ride mode is the WebGL draw, which is wasted
+    // when every projected pixel would be identical to the previous frame.
+    const key = `${rider.lon}|${rider.lat}|${heading}|${center.lon}|${center.lat}|${pitch}|${zoom}|${top}|${riderOffsetPx}`;
+    if (this.styleReady && key === this.lastRideKey) return;
+    if (this.styleReady) this.lastRideKey = key;
     this.riderMarker?.setLngLat([rider.lon, rider.lat]);
     if (this.riderSvg && riderOffsetPx !== this.lastRiderOffsetPx) {
       this.lastRiderOffsetPx = riderOffsetPx;
       this.riderSvg.style.transform =
         Math.abs(riderOffsetPx) < 0.05 ? '' : `translateY(${riderOffsetPx.toFixed(1)}px)`;
     }
-    const top = Math.max(0, topPaddingPx);
     if (top !== this.lastPaddingTop) {
       this.lastPaddingTop = top;
       this.map.setPadding({ top, bottom: 0, left: 0, right: 0 });
@@ -448,6 +457,7 @@ export class MapView {
     this.riderMarker = null;
     this.riderSvg = null;
     this.lastRiderOffsetPx = null;
+    this.lastRideKey = null;
     this.resetToOverview();
     this.map.getCanvas().style.cursor = 'crosshair';
     this.setInteractive(true);

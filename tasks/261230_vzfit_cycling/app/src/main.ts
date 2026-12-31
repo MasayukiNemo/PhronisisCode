@@ -1123,18 +1123,25 @@ function updateNavigationHud(pos: RoutePoint): void {
   }
 }
 
+function setText(el: Element, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+/** HUD text updates are throttled to 5Hz so DOM/layout work does not run every render frame. */
+const HUD_INTERVAL_MS = 200;
+
 function updateHudNow(): void {
   if (!engine || !route) return;
-  els.hudSpeed.textContent = (engine.v * 3.6).toFixed(1);
-  els.hudCad.textContent = String(Math.round(engine.cadence));
-  els.hudPower.textContent = String(Math.round(engine.powerW));
-  els.hudDist.textContent = (engine.s / 1000).toFixed(2);
-  els.hudRem.textContent = ((route.total - engine.s) / 1000).toFixed(2);
+  setText(els.hudSpeed, (engine.v * 3.6).toFixed(1));
+  setText(els.hudCad, String(Math.round(engine.cadence)));
+  setText(els.hudPower, String(Math.round(engine.powerW)));
+  setText(els.hudDist, (engine.s / 1000).toFixed(2));
+  setText(els.hudRem, ((route.total - engine.s) / 1000).toFixed(2));
   const gradePct = engine.grade * 100;
-  els.hudGrade.textContent = `${gradePct >= 0 ? '+' : ''}${gradePct.toFixed(1)}`;
+  setText(els.hudGrade, `${gradePct >= 0 ? '+' : ''}${gradePct.toFixed(1)}`);
   els.hudGrade.classList.toggle('grade-up', gradeNow > GRADE_FEEL.deadband);
   els.hudGrade.classList.toggle('grade-down', gradeNow < -GRADE_FEEL.deadband);
-  els.hudTime.textContent = fmtTime(engine.elapsed);
+  setText(els.hudTime, fmtTime(engine.elapsed));
   updateNavigationHud(engine.position());
   profileHandle?.update(engine.s);
 }
@@ -1256,12 +1263,12 @@ function frame(now: number): void {
       if (Math.abs(engine.grade - gradeNow) < 0.0002) gradeNow = engine.grade;
       updateCamera();
       updateCompassNeedle(engine.position().heading);
-      if (now - lastMiniAt > 500) {
+      if (now - lastMiniAt >= 1000) {
         lastMiniAt = now;
         const pos = engine.position();
         minimap.update(pos.lon, pos.lat, activeMiniSize().zoom);
       }
-      if (now - lastHudAt > 50) {
+      if (now - lastHudAt >= HUD_INTERVAL_MS) {
         lastHudAt = now;
         updateHudNow();
       }

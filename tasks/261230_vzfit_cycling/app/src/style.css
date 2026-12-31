@@ -829,6 +829,7 @@ button.wide {
 
 .seg-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-top: 8px;

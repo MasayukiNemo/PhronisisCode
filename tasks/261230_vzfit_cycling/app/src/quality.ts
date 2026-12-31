@@ -94,12 +94,13 @@ export function isRideCulledLayer(layer: { id?: unknown; type?: unknown }): bool
   return !RIDE_KEEP_LAYERS.has(layer.id);
 }
 
-/** Ride render cadence. 30fps is the default so frames stay steady on integrated GPUs / low clocks. */
-export type RideFps = 30 | 60;
+/** Ride render cadence. 30fps is the default; 20/15/10 are for CPU-constrained machines. */
+export type RideFps = 60 | 30 | 20 | 15 | 10;
 export const RIDE_FPS_KEY = 'vzfit.rideFps.v1';
+const RIDE_FPS_VALUES: readonly number[] = [60, 30, 20, 15, 10];
 
 export function isRideFps(v: unknown): v is RideFps {
-  return v === 30 || v === 60;
+  return typeof v === 'number' && RIDE_FPS_VALUES.includes(v);
 }
 
 export function loadRideFps(storage: QualityStorage | null = defaultStorage()): RideFps {

@@ -42,8 +42,11 @@ export function createProfile(svg: SVGSVGElement, route: RouteData): ProfileHand
 
   const done = svg.querySelector<SVGLineElement>('.profile-done');
   const dot = svg.querySelector<SVGCircleElement>('.profile-dot');
+  let lastS = -1;
   return {
     update(s: number) {
+      if (s === lastS) return;
+      lastS = s;
       const d = Math.max(0, Math.min(route.total, s));
       const e = sampleAt(route, d).ele;
       const cx = x(d).toFixed(1);

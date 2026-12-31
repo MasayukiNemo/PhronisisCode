@@ -111,24 +111,27 @@ describe('isRideCulledLayer', () => {
 });
 
 describe('ride frame rate', () => {
-  it('defaults to 30fps and accepts only 30 or 60', () => {
+  it('defaults to 30fps and accepts 60/30/20/15/10', () => {
     expect(RIDE_FPS_KEY).toBe('vzfit.rideFps.v1');
     expect(loadRideFps(null)).toBe(30);
     expect(loadRideFps(fakeStorage())).toBe(30);
     expect(loadRideFps(fakeStorage({ [RIDE_FPS_KEY]: '45' }))).toBe(30);
     expect(loadRideFps(fakeStorage({ [RIDE_FPS_KEY]: 'abc' }))).toBe(30);
-    expect(isRideFps(30)).toBe(true);
-    expect(isRideFps(60)).toBe(true);
+    for (const fps of [60, 30, 20, 15, 10] as const) {
+      expect(loadRideFps(fakeStorage({ [RIDE_FPS_KEY]: String(fps) }))).toBe(fps);
+      expect(isRideFps(fps)).toBe(true);
+    }
+    expect(isRideFps(45)).toBe(false);
     expect(isRideFps(120)).toBe(false);
   });
 
-  it('persists 60fps and ignores storage failures', () => {
+  it('persists the chosen fps and ignores storage failures', () => {
     const storage = fakeStorage();
-    saveRideFps(60, storage);
-    expect(storage.data[RIDE_FPS_KEY]).toBe('60');
-    expect(loadRideFps(storage)).toBe(60);
-    saveRideFps(30, storage);
-    expect(loadRideFps(storage)).toBe(30);
+    for (const fps of [60, 20, 15, 10, 30] as const) {
+      saveRideFps(fps, storage);
+      expect(storage.data[RIDE_FPS_KEY]).toBe(String(fps));
+      expect(loadRideFps(storage)).toBe(fps);
+    }
     const throwing: QualityStorage = {
       getItem: () => {
         throw new Error('blocked');
