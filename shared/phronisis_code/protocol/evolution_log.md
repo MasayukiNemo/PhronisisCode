@@ -83,3 +83,14 @@
 - 適応: dsh_common.find_token に現行ランチャーのログ（%LOCALAPPDATA%\PhronisisDSH\start.out と .prev）を追加
 - 検証: dsh_check.py が DSH UI を開いて本文保存（scratch/dsh_reply.txt）まで確認
 - task: tasks/261111_dsh_bridge
+
+## SC（セッションコミット）手順のCode適応 (2026-12-31)
+
+- 本家 PhronisisCore の knowledge/protocols/session_commit_protocol.md / global_sc.md / wip_save_protocol.md を読取参考に、Code向けSCを `shared/phronisis_code/protocol/session_commit_protocol.md` に新設
+- 拾ったもの: 発動は「タスク完了ごと（Hayato PASS＋タスクcommit/push後）＋明示指示時」、毎SC必須のsession_log（発火点/流れ/判断/残ったモヤモヤ＋検証、短縮可）、handover行・残課題更新、明示パスadd、hook exit-code確認、push後のリモートHEAD一致確認、手動コンフリクト解決の型、数える検査、共通ルール変更時のタスクcommit前Hayatoレビュー、一時プロセス後始末
+- 捨てたもの（再検討条件付き）: session_log_index（ログ増加時）、missions/registry（missions概念なし）、global_sc.py・フリーズ窓（同一ツリー複数セッション同時SC開始時）、WIP/.last_active（タスクcommitとsession_logで代替）、push後CI（pre-commit/pre-pushブロックを維持）、二行監査、scripts/sc_check.py（摩擦が出たら）
+- Code適応: タスク成果物commitとSC commitを分離（SCは原則docs-only）、handover行にsession_logファイル名を明記、`hooks/handover_check.py` を現在ブランチupstream基準・pushされるHEAD内容の新規handover行のみ検査（参照ファイル名があればコミット内存在を確認、無ければ日付一致）に修正。`.opencode`パス修正・UTF-8出力安定化
+- 参照更新: AGENTS.md、.opencode/rules/phronisis_code.md、orchestration_flow_code.md、docs/orca/README.md、knowledge/handover.md
+- Hayatoレビュー: WARN（必須4件: トリガー逸脱、evolution_log未更新、レビュー時期の文言、hookの作業ツリー参照と日付一致）→すべて反映（トリガー2本化、evolution_log追記、タスクcommit前＝SC前に統一、hookをHEAD内容＋ファイル名参照検査に変更）
+- 検証: hook exit 0（Windows Python / Git Bash）、code_health_check 5/5 PASS、app tests 174件/19ファイル PASS
+- task: tasks/261231_sc_protocol

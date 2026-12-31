@@ -123,6 +123,14 @@ Hayatoの指摘の扱い:
 - 点検: `python scripts/orca_worktree_audit.py --reflect <正本repo>`（worktreeの `tasks/*` が正本に未反映なら検出）。
 - 経緯: 2026-10-11、sandbox worktreeの成果物が本物repoにもGitHubにも無く、worktree削除で失われる穴が判明（根本さん指摘）。
 
+## セッションコミット（SC）
+
+- タスク完了時（Hayato PASS＋タスク成果物の commit / push 後）と、根本さんの「SC」指示時に実行する。コミットごとには実行しない
+- `knowledge/session_log/YYYYMMDD_<topic>.md`（毎回必須・短縮可）と `knowledge/handover.md`（セッションログ行・残課題）を更新し、明示パスで `git add` して commit / push する
+- 手順の正本: `shared/phronisis_code/protocol/session_commit_protocol.md`
+- SCコミットは原則 docs-only（`knowledge/` と必要な文書）。未コミットのアプリコードや無関係な未追跡ファイルを混ぜない
+- 共通ルール（`AGENTS.md` / 本憲章 / `shared/phronisis_code/**` / `hooks/**`）を変更する場合は、タスクcommitの前に（＝SCの前に）Hayatoレビューを受け、`shared/phronisis_code/protocol/evolution_log.md` に記録する
+
 ## Git安全運用
 
 - gitへの書き込みはKaiのみが行う

@@ -18,7 +18,7 @@ PhronisisCodeは判断フロー（課題確定→前提検証+トライアング
 | 前提検証＋トライアングル | 深層思考Kai・Yuna照合・Hayato刺突（サブエージェント） | コーディネータ端末をホストするだけ。検討はKaiセッション内で完結 |
 | 実装＋検証 | Artemis/Daedalus/Metis等を招集。自己検証80% | worker worktreeで並列実装。diff viewer。annotate AI diff |
 | Hayato検証 | 4点バイナリチェック。`scripts/code_health_check.py` | diffをHayatoエージェントがレビュー。annotateで指摘を戻す |
-| 確定 | チャット出力。SC。knowledge記録 | コミット/PR。持続はrepoのgitが担う |
+| 確定 | チャット出力。SC（`shared/phronisis_code/protocol/session_commit_protocol.md`）。knowledge記録 | コミット/PR。持続はrepoのgitが担う |
 
 ## セットアップ
 

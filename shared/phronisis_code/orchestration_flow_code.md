@@ -159,6 +159,10 @@ Hayatoゲートは「手続き検証 + 致命傷検出」に絞る。スタイ�
 完了宣言は「内容検証（自己検証80%以上）」と「手続き検証（Hayatoゲート PASS/WARN）」の両方を満たして成立する。
 「作成した」「実装した」だけでは完了宣言にならない。
 
+### タスク完了後のSC（セッションコミット）
+
+タスク成果物の commit / push 後、`shared/phronisis_code/protocol/session_commit_protocol.md` に従ってSCを実行する。`knowledge/session_log/YYYYMMDD_<topic>.md`（毎回必須・短縮可）と `knowledge/handover.md` を更新し、明示パスで commit / push する。SCはタスク完了の一部ではなく、次のセッション・別端末のKaiへの引き継ぎとして行う。共通ルール変更時はタスクcommit前に（＝SC前に）Hayatoレビューを受け、`shared/phronisis_code/protocol/evolution_log.md` に記録する。
+
 ### worktree成果物の正本repo反映（Orca/sandbox作業時・必須）
 
 Orcaのworktree（sandbox repo含む）でworkerを回した場合、完了宣言の前に成果物（`tasks/{id}/` 等）を本物 `PhronisisCode` リポジトリへコピーしてコミットする。worktreeブランチは正本ではない。未反映のまま完了宣言してはならない。詳細は憲章「正本と作業場所（worktree成果物のrepo反映）」。
