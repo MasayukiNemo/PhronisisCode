@@ -35,6 +35,11 @@ body {
   inset: 0;
 }
 
+/* Above the horizon there is no map tile; match the scenery fog (fog-color in src/scenery.ts) so no dark gap shows through. */
+#map.map-scenery {
+  background: #dfe8ee;
+}
+
 .maplibregl-canvas {
   cursor: crosshair;
 }

@@ -21,6 +21,7 @@ import { createProfile, type ProfileHandle } from './profile';
 import { loadStaticRoute, routeBetween } from './routing';
 import { SCENARIOS, scenarioViaText, scenariosForKm, type ScenarioDef } from './scenarios';
 import { sampleAt, type LonLat, type RouteData } from './route';
+import { isMapMode, loadMapMode, saveMapMode, type MapMode } from './scenery';
 import { ScreenWakeLock } from './wakelock';
 import { BleCadenceSensor, type SensorState } from './ble';
 import {
@@ -373,7 +374,8 @@ function readCamInputs(): void {
   renderPresetRows();
 }
 
-const mapView = new MapView($('map'));
+let mapMode: MapMode = loadMapMode();
+const mapView = new MapView($('map'), mapMode);
 const minimap = new MiniMap($('minimap'), $('minimap-map'));
 const sensor = new BleCadenceSensor();
 const wakeLock = new ScreenWakeLock();
@@ -398,6 +400,30 @@ async function initMapCacheStatus(): Promise<void> {
   els.mapCacheStatus.textContent = '未キャッシュ';
 }
 const pickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-pick]'));
+const mapModeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-map-mode]'));
+
+function updateMapModeButtons(): void {
+  for (const btn of mapModeButtons) {
+    const active = btn.dataset.mapMode === mapMode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+}
+
+function setMapMode(mode: MapMode): void {
+  if (mode === mapMode) return;
+  mapMode = mode;
+  mapView.setMode(mode);
+  saveMapMode(mode);
+  updateMapModeButtons();
+}
+
+for (const btn of mapModeButtons) {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.mapMode;
+    if (isMapMode(mode)) setMapMode(mode);
+  });
+}
 
 function updatePickButtons(): void {
   for (const btn of pickButtons) btn.classList.toggle('active', btn.dataset.pick === pickMode);
@@ -1208,6 +1234,7 @@ syncCamInputs();
 renderPresetRows();
 syncMiniControls();
 updatePickButtons();
+updateMapModeButtons();
 renderScenarioList();
 renderHistory();
 applyBuilding();

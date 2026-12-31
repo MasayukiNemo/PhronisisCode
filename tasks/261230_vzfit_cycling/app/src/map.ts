@@ -4,11 +4,14 @@ import {
   Marker,
   type FilterSpecification,
   type GeoJSONSource,
+  type LightSpecification,
+  type SkySpecification,
 } from 'maplibre-gl';
 import type { Feature, FeatureCollection, LineString } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAP } from './config';
 import type { LonLat, RouteData } from './route';
+import { SceneryController, type MapMode } from './scenery';
 
 const ROUTE_SOURCE = 'planned-route';
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -45,8 +48,14 @@ export class MapView {
   private requestedBuildingScale: number | null = null;
   private appliedBuildingScale: number | null = null;
   private lastPaddingTop = -1;
+  private readonly container: HTMLElement;
+  private mode: MapMode;
+  private readonly scenery: SceneryController;
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, initialMode: MapMode = 'simple') {
+    this.container = container;
+    this.mode = initialMode;
+    container.classList.toggle('map-scenery', initialMode === 'scenery');
     this.map = new MlMap({
       container,
       style: MAP.styleUrl,
@@ -58,12 +67,24 @@ export class MapView {
       maxZoom: 25,
       attributionControl: { compact: true },
     });
+    this.scenery = new SceneryController({
+      hasLayer: (id) => Boolean(this.map.getLayer(id)),
+      getPaint: (layer, prop) => this.map.getPaintProperty(layer, prop),
+      setPaint: (layer, prop, value) => this.map.setPaintProperty(layer, prop, value),
+      // getSky/getLight can return undefined before any sky/light is set (getSky is typed non-optional),
+      // and map.setSky(undefined) resets to the transparent default at runtime.
+      getSky: () => this.map.getSky() as SkySpecification | undefined,
+      setSky: (sky) => this.map.setSky(sky as SkySpecification),
+      getLight: () => this.map.getLight() as LightSpecification | undefined,
+      setLight: (light) => this.map.setLight(light),
+    });
     this.map.on('load', () => {
       this.styleReady = true;
       this.polishStyle();
       if (this.requestedBuildingScale !== null) {
         this.applyBuildingScale(this.requestedBuildingScale);
       }
+      this.scenery.apply(this.mode);
       if (this.pendingRoute) {
         const route = this.pendingRoute;
         this.pendingRoute = null;
@@ -144,6 +165,13 @@ export class MapView {
         this.map.setPaintProperty(layer.id, 'fill-extrusion-opacity', 1);
       }
     }
+  }
+
+  /** Switch between the original simple map and the richer scenery look without reloading the style. */
+  setMode(mode: MapMode): void {
+    this.mode = mode;
+    this.container.classList.toggle('map-scenery', mode === 'scenery');
+    if (this.styleReady) this.scenery.apply(mode);
   }
 
   /** Scale (or hide, when 0) 3D building heights so foreground blocks occlude less. */
