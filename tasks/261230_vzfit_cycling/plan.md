@@ -50,9 +50,9 @@ T0 → T1 ───────────┐
 
 ## 実装状況メモ（2026-12-31 レビュー後）
 
-- 実装済み: BRouter 主ルート・20秒タイムアウト・中断・始点Uターン自動調整・直線フォールバック、シナリオ36本（各距離6本、経由地つき焼き込み、`tools/generate-scenarios.mjs`）、履歴（最大10件、localStorage、容量超過時は古い順に削除）、CAD70 待機/自動再接続/バックオフ、視点3プリセット、ミニ地図、ゲームパッド/↑デモ入力、Screen Wake Lock、maplibre worker の本番ビルド対応、Service Worker＋名古屋地図キャッシュ（Cache Storage）、地図表示のシンプル／情景切替（既定シンプル、実行時 paint/sky/light オーバーレイ、localStorage `vzfit.mapMode.v1`）、走行ナビ（方位＋回転コンパス、現在地の道路名/町名、曲がり角ガイド＋曲がった先の道路名）
+- 実装済み: BRouter 主ルート・20秒タイムアウト・中断・始点Uターン自動調整・直線フォールバック、シナリオ36本（各距離6本、経由地つき焼き込み、`tools/generate-scenarios.mjs`）、履歴（最大10件、localStorage、容量超過時は古い順に削除）、CAD70 待機/自動再接続/バックオフ、視点3プリセット、ミニ地図、ゲームパッド/↑デモ入力、Screen Wake Lock、maplibre worker の本番ビルド対応、Service Worker＋名古屋地図キャッシュ（Cache Storage）、地図表示のシンプル／情景切替（既定シンプル、実行時 paint/sky/light オーバーレイ、localStorage `vzfit.mapMode.v1`）、走行ナビ（方位＋回転コンパス、現在地の道路名/町名、曲がり角ガイド＋曲がった先の道路名）、走行画面の軽量化（レイヤーカリング57層・背景ぼかし廃止・タイルフィーチャキャッシュ・CSSコンパス・画質 高/標準/軽量 `vzfit.mapQuality.v1`）
 - 未実装（将来または任意）: OSRM/Valhalla 副バックエンド、IndexedDB ルートキャッシュ、速度モデルAの保持、フリーランモード/ギア/ブレーキ、3DタウンView、GitHub Pages 実配信確認
-- テスト: 自動106件。ble.ts・KeyboardCadenceSource・scenarios・mapcache・scenery（表示モード保存・上書き定義・SceneryControllerの適用/復元）・guidance（曲がり角抽出・方位・距離表記・activeCue・turnOntoRoad）・location（道路名/町名・フィーチャ抽出）も単体テスト化済み。main.ts DOM配線・minimap はブラウザ模擬検証のみ
+- テスト: 自動111件。ble.ts・KeyboardCadenceSource・scenarios・mapcache・scenery（表示モード保存・上書き定義・SceneryControllerの適用/復元）・guidance（曲がり角抽出・方位・距離表記・activeCue・turnOntoRoad）・location（道路名/町名・フィーチャ抽出）・quality（画質設定・pixelRatio上限・レイヤーカリング判定）も単体テスト化済み。main.ts DOM配線・minimap はブラウザ模擬検証のみ
 
 ## リスク
 

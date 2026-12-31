@@ -33,6 +33,13 @@ import {
 } from './guidance';
 import { sampleAt, haversine, type LonLat, type RouteData, type RoutePoint } from './route';
 import { isMapMode, loadMapMode, saveMapMode, type MapMode } from './scenery';
+import {
+  isMapQuality,
+  loadMapQuality,
+  pixelRatioForQuality,
+  saveMapQuality,
+  type MapQuality,
+} from './quality';
 import { ScreenWakeLock } from './wakelock';
 import { BleCadenceSensor, type SensorState } from './ble';
 import {
@@ -88,7 +95,7 @@ const els = {
   hudTime: $('hud-time'),
   hudBearing: $('hud-bearing'),
   hudBearingDeg: $('hud-bearing-deg'),
-  compassNeedle: document.getElementById('compass-needle') as unknown as SVGGElement,
+  compassSvg: document.getElementById('compass-svg') as unknown as SVGSVGElement,
   hudRoad: $('hud-road'),
   hudArea: $('hud-area'),
   rideGuide: $('ride-guide'),
@@ -415,7 +422,9 @@ function readCamInputs(): void {
 }
 
 let mapMode: MapMode = loadMapMode();
+let mapQuality: MapQuality = loadMapQuality();
 const mapView = new MapView($('map'), mapMode);
+mapView.setPixelRatio(pixelRatioForQuality(mapQuality, window.devicePixelRatio));
 const minimap = new MiniMap($('minimap'), $('minimap-map'));
 const sensor = new BleCadenceSensor();
 const wakeLock = new ScreenWakeLock();
@@ -440,6 +449,31 @@ async function initMapCacheStatus(): Promise<void> {
   els.mapCacheStatus.textContent = '未キャッシュ';
 }
 const pickButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-pick]'));
+const qualityButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-quality]'));
+
+function updateQualityButtons(): void {
+  for (const btn of qualityButtons) {
+    const active = btn.dataset.quality === mapQuality;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+}
+
+function setMapQuality(quality: MapQuality): void {
+  if (quality === mapQuality) return;
+  mapQuality = quality;
+  mapView.setPixelRatio(pixelRatioForQuality(quality, window.devicePixelRatio));
+  saveMapQuality(quality);
+  updateQualityButtons();
+}
+
+for (const btn of qualityButtons) {
+  btn.addEventListener('click', () => {
+    const q = btn.dataset.quality;
+    if (isMapQuality(q)) setMapQuality(q);
+  });
+}
+
 const mapModeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-map-mode]'));
 
 function updateMapModeButtons(): void {
@@ -881,17 +915,17 @@ function resetRideGuidance(r: RouteData): void {
   els.guideAnnounce.textContent = '';
   els.hudBearing.textContent = '北';
   els.hudBearingDeg.textContent = '0°';
-  els.compassNeedle.setAttribute('transform', 'rotate(0 22 22)');
+  els.compassSvg.style.transform = 'rotate(0deg)';
   els.hudRoad.textContent = '位置情報を取得中…';
   els.hudArea.textContent = '';
 }
 
-/** Rotate the north needle every frame so it matches the 60fps map rotation. */
+/** Rotate the compass via CSS transform (compositor-friendly) every frame, matching the map rotation. */
 function updateCompassNeedle(heading: number): void {
-  const rot = (-heading).toFixed(1);
+  const rot = `${(-heading).toFixed(1)}deg`;
   if (rot === lastNeedleRot) return;
   lastNeedleRot = rot;
-  els.compassNeedle.setAttribute('transform', `rotate(${rot} 22 22)`);
+  els.compassSvg.style.transform = `rotate(${rot})`;
 }
 
 function updateNavigationHud(pos: RoutePoint): void {
@@ -1439,6 +1473,7 @@ renderPresetRows();
 syncMiniControls();
 updatePickButtons();
 updateMapModeButtons();
+updateQualityButtons();
 renderScenarioList();
 renderHistory();
 applyBuilding();

@@ -12,12 +12,15 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAP } from './config';
 import type { LonLat, RouteData } from './route';
 import { SceneryController, type MapMode } from './scenery';
+import { isRideCulledLayer } from './quality';
 import {
   nearestAreaName,
   nearestRoadName,
   placesFromFeatures,
   roadsFromFeatures,
   type LocationInfo,
+  type NamedPlace,
+  type NamedRoad,
 } from './location';
 
 const ROUTE_SOURCE = 'planned-route';
@@ -59,6 +62,13 @@ export class MapView {
   private mode: MapMode;
   private readonly scenery: SceneryController;
   private locateWarned = false;
+  /** Cached named features from loaded tiles; refreshed only when new OpenMapTiles data arrives. */
+  private cachedRoads: NamedRoad[] = [];
+  private cachedPlaces: NamedPlace[] = [];
+  private featuresDirty = true;
+  /** Layer visibilities saved when ride-only layer culling was applied. */
+  private rideHiddenLayers: Array<{ id: string; visibility: 'visible' | 'none' }> = [];
+  private rideLayersHidden = false;
 
   constructor(container: HTMLElement, initialMode: MapMode = 'simple') {
     this.container = container;
@@ -101,6 +111,9 @@ export class MapView {
     });
     this.map.on('error', (e) => {
       console.warn('[map] error', e.error ?? e);
+    });
+    this.map.on('sourcedata', (e) => {
+      if (e.sourceId === 'openmaptiles') this.featuresDirty = true;
     });
     this.map.on('click', (e) => {
       if (!this.clickEnabled || !this.clickHandler) return;
@@ -182,42 +195,68 @@ export class MapView {
     if (this.styleReady) this.scenery.apply(mode);
   }
 
-  /** Nearest named road / area from the currently loaded vector tiles (no extra network requests). */
-  locate(lon: number, lat: number): LocationInfo {
+  /** Override the map canvas resolution (devicePixelRatio) to trade sharpness for frame rate. */
+  setPixelRatio(ratio: number): void {
+    this.map.setPixelRatio(ratio);
+  }
+
+  private ensureFeatureCaches(): void {
+    if (!this.featuresDirty) return;
     try {
-      const roads = roadsFromFeatures(
+      this.cachedRoads = roadsFromFeatures(
         this.map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation_name' }),
       );
-      const places = placesFromFeatures(
+      this.cachedPlaces = placesFromFeatures(
         this.map.querySourceFeatures('openmaptiles', { sourceLayer: 'place' }),
       );
-      return {
-        road: nearestRoadName(roads, lon, lat),
-        area: nearestAreaName(places, lon, lat),
-      };
+      this.featuresDirty = false;
     } catch (e) {
       this.warnLocateOnce(e);
-      return { road: null, area: null };
     }
   }
 
-  /** Nearest named road only (cheaper: skips the place layer, used for turn guidance). */
+  /** Nearest named road / area from the currently loaded vector tiles (no extra network requests). */
+  locate(lon: number, lat: number): LocationInfo {
+    this.ensureFeatureCaches();
+    return {
+      road: nearestRoadName(this.cachedRoads, lon, lat),
+      area: nearestAreaName(this.cachedPlaces, lon, lat),
+    };
+  }
+
+  /** Nearest named road only (used for turn guidance). */
   locateRoad(lon: number, lat: number): string | null {
-    try {
-      const roads = roadsFromFeatures(
-        this.map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation_name' }),
-      );
-      return nearestRoadName(roads, lon, lat);
-    } catch (e) {
-      this.warnLocateOnce(e);
-      return null;
-    }
+    this.ensureFeatureCaches();
+    return nearestRoadName(this.cachedRoads, lon, lat);
   }
 
   private warnLocateOnce(e: unknown): void {
     if (this.locateWarned) return;
     this.locateWarned = true;
     console.warn('[map] 読み込み済みタイルから地名を取得できません', e);
+  }
+
+  /** Hide style layers that do not contribute to the street-level ride view (labels, tunnels, etc.). */
+  private setRideLayerCulling(hidden: boolean): void {
+    if (hidden === this.rideLayersHidden) return;
+    if (hidden) {
+      this.rideHiddenLayers = [];
+      for (const layer of this.map.getStyle().layers ?? []) {
+        if (!isRideCulledLayer(layer)) continue;
+        const prev = this.map.getLayoutProperty(layer.id, 'visibility');
+        this.rideHiddenLayers.push({
+          id: layer.id,
+          visibility: prev === 'none' ? 'none' : 'visible',
+        });
+        this.map.setLayoutProperty(layer.id, 'visibility', 'none');
+      }
+    } else {
+      for (const { id, visibility } of this.rideHiddenLayers) {
+        if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', visibility);
+      }
+      this.rideHiddenLayers = [];
+    }
+    this.rideLayersHidden = hidden;
   }
 
   /** Scale (or hide, when 0) 3D building heights so foreground blocks occlude less. */
@@ -328,6 +367,7 @@ export class MapView {
   enterRide(route: RouteData): void {
     this.setClickEnabled(false);
     this.setInteractive(false);
+    this.setRideLayerCulling(true);
     this.map.getCanvas().style.cursor = 'default';
     this.startMarker?.remove();
     this.startMarker = null;
@@ -376,6 +416,7 @@ export class MapView {
   }
 
   leaveRide(): void {
+    this.setRideLayerCulling(false);
     this.riderMarker?.remove();
     this.riderMarker = null;
     this.resetToOverview();

@@ -509,6 +509,19 @@ button.wide {
 
 .compass svg {
   display: block;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+
+/* Blurred backdrops over the moving WebGL canvas are expensive on integrated GPUs.
+   Ride panels use a near-opaque solid background instead (visually almost identical). */
+#screen-ride .panel,
+#screen-ride .ride-top,
+#screen-ride .profile-wrap,
+#screen-ride .ride-guide {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(10, 16, 30, 0.94);
 }
 
 .nav-info {
