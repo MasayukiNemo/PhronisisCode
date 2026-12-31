@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Bluetooth は HTTPS または localhost が必要）。
+Windows または macOS の Chrome または Edge で http://localhost:5173/ を開く（Web Bluetooth は HTTPS または localhost が必要）。macOS の詳細手順（Kai 向け）は [MAC_SETUP.md](MAC_SETUP.md) を参照。
 
 その他のコマンド:
 
@@ -32,7 +32,7 @@ Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Blu
    - 一度選んだデバイスは記憶する（localStorage `vzfit.cad70.v1` + 同一ページ内は BluetoothDevice を保持、`navigator.bluetooth.getDevices()` が使える環境ではリロード後も復元）。記憶済みなら「CAD70を接続」で chooser を出さず待機モードに入り、GATT 接続を再試行し続ける（待機間隔は 1秒 → 1.5秒 → … 最大5秒のバックオフ、タブ非表示中は最大10秒。GATT接続試行自体の所要時間は別途加算）。ペダルを回して CAD70 が起きれば自動でつながる。待機中は「待機をやめる」で中断できる
    - 走行中に切断されても自動で再接続待機に入る。走行画面の右上にある BLE ボタンで「CAD70切断／待機停止／CAD70再接続」を操作できる。待機中・切断中は ↑ / A のデモ入力にフォールバックし、接続が復帰すると自動で実測入力へ戻る
    - 接続後の走行ヒントは「CAD70 実測: ケイデンス xx rpm」または「接続済み: ペダルを回すとケイデンスが入ります」。切断中は「デモ走行（↑ / パッドA）」表示になり、ヒントは「CAD70 再接続待機中: ペダルを回して起こして」またはデモ入力の案内に切り替わる
-   - ローカルブリッジ（リロード後も自動接続）: `python tools/cad70_bridge.py`（または `tools/cad70_bridge.bat`）を起動しておくと、ブリッジが BLE 接続を保持し `http://127.0.0.1:8765/cadence` で最新ケイデンスを返す。アプリは起動時に約0.8秒間隔でブリッジを検出し、応答があれば Web Bluetooth のデバイス選択なしで自動的にその入力へ切り替える（設定画面は「ローカルブリッジ使用中」、走行画面は「CAD70 接続中（ブリッジ）」）。ブラウザをリロードしてもブリッジが生きていれば選択不要。ブリッジが無い場合は従来の Web Bluetooth にそのままフォールバックする。要 Python 3.9+ と `pip install bleak`（CAD70実測で使用済み）。ブリッジはCAD70を自動スキャンし、省電力で切れても次の広告で再接続する。未起動時の初回接続確認はfetchが1回失敗してコンソールにネットワークエラーが1行出るが動作に影響なし（初回失敗後はポーリングを止める）。一度ブリッジを使うと localStorage `vzfit.bridge.v1` を記憶し、以後は2秒間隔で再試行するため、記憶後にブリッジを止めている間は同様のネットワークログが2秒ごとに出る。ブリッジとWeb Bluetoothが同時に接続している場合はブリッジを優先する
+   - ローカルブリッジ（リロード後も自動接続）: `python tools/cad70_bridge.py`（Windows は `tools/cad70_bridge.bat`、macOS は `python3 tools/cad70_bridge.py` または `tools/cad70_bridge.command`）を起動しておくと、ブリッジが BLE 接続を保持し `http://127.0.0.1:8765/cadence` で最新ケイデンスを返す。アプリは起動時に約0.8秒間隔でブリッジを検出し、応答があれば Web Bluetooth のデバイス選択なしで自動的にその入力へ切り替える（設定画面は「ローカルブリッジ使用中」、走行画面は「CAD70 接続中（ブリッジ）」）。ブラウザをリロードしてもブリッジが生きていれば選択不要。ブリッジが無い場合は従来の Web Bluetooth にそのままフォールバックする。要 Python 3.9+ と `pip install bleak`（CAD70実測で使用済み）。ブリッジはCAD70を自動スキャンし、省電力で切れても次の広告で再接続する。未起動時の初回接続確認はfetchが1回失敗してコンソールにネットワークエラーが1行出るが動作に影響なし（初回失敗後はポーリングを止める）。一度ブリッジを使うと localStorage `vzfit.bridge.v1` を記憶し、以後は2秒間隔で再試行するため、記憶後にブリッジを止めている間は同様のネットワークログが2秒ごとに出る。ブリッジとWeb Bluetoothが同時に接続している場合はブリッジを優先する
    - 注: Web Bluetooth だけの場合、リロード後に BluetoothDevice を復元できるのは `navigator.bluetooth.getDevices()` が使える環境に限る。Chrome/Edge の通常設定では未公開（`chrome://flags/#enable-web-bluetooth-new-permissions-backend` が必要）のため、リロードごとの選択を避けるには上記ローカルブリッジを使う
    - 未接続ならデモ走行: ↑ キー、またはゲームパッドの A ボタン（標準配列 button 0。非標準配列は face button 0〜3 のいずれか）
      - 一定リズムでタップ: タップ間隔からケイデンスを換算（直近5回の平均、20〜160rpm。例: 1秒に1回で60rpm）
@@ -78,7 +78,8 @@ Windows の Chrome または Edge で http://localhost:5173/ を開く（Web Blu
 | `src/csc.ts` | BLE CSC 0x2A5B のパースとケイデンス算出 |
 | `src/sensors.ts` | キーボード/ゲームパッドのデモ入力源（タップ・長押し） |
 | `src/ble.ts` | CAD70 の Web Bluetooth 接続（記憶デバイスの待機ループ・自動再接続・CSC 通知）とローカルブリッジ自動検出 |
-| `tools/cad70_bridge.py` / `.bat` | ローカルBLEブリッジ（bleakでCAD70を自動スキャン・接続し `127.0.0.1:8765/cadence` でRPMを公開） |
+| `tools/cad70_bridge.py` / `.bat` / `.command` | ローカルBLEブリッジ（bleakでCAD70を自動スキャン・接続し `127.0.0.1:8765/cadence` でRPMを公開）。`.bat` はWindows用、`.command` はmacOS用ランチャー |
+| `MAC_SETUP.md` | macOS のセットアップ・起動・CAD70ブリッジ・Bluetooth許可・検証・トラブルシューティング手順（MacのKai向け） |
 | `src/profile.ts` | 標高プロファイル SVG |
 | `src/scenarios.ts` | シナリオ54本（各距離9本=片道6＋往復3、各距離で21ランドマークが重複しない厳選コース）の定義（距離・タイトル・始点/経由地/終点・roundTrip・説明・実測距離・ファイル） |
 | `src/mapcache.ts` | 名古屋中心部の地図タイル先読み（Cache Storage、上限3000枚/50MB/4並列）と状態表示 |
