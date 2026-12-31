@@ -416,7 +416,7 @@ export function busGuideText(g: TransitGuidance): string {
   if (!near) return '近くにバス停なし';
   if (!near.ahead && near.distanceM <= 40) return `${busStopLabel(near.name)} 通過`;
   const suffix = near.ahead ? '' : '（後方）';
-  return `最寄りバス停 ${near.name} まで ${formatTransitDistance(near.distanceM)}${suffix}`;
+  return `最寄りバス停 ${busStopLabel(near.name)} まで ${formatTransitDistance(near.distanceM)}${suffix}`;
 }
 
 /** GeoJSON features for the ride map labels (station: "桜山駅", bus: "桜山 バス停"). */

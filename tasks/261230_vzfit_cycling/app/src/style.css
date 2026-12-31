@@ -598,7 +598,7 @@ button.wide {
 
 .ride-guide {
   position: absolute;
-  top: 16px;
+  top: 68px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -667,14 +667,6 @@ button.wide {
   max-width: 250px;
 }
 
-@media (max-width: 1000px) {
-  .ride-guide {
-    top: 212px;
-    left: 16px;
-    transform: none;
-  }
-}
-
 .ride-top {
   position: absolute;
   top: 16px;
@@ -684,7 +676,7 @@ button.wide {
   justify-content: flex-end;
   gap: 8px;
   align-items: center;
-  max-width: calc(100vw - 32px);
+  max-width: calc(100vw - 340px);
   padding: 8px 10px;
   background: var(--panel);
   border: 1px solid var(--panel-border);
@@ -728,6 +720,7 @@ button.wide {
   position: absolute;
   top: 68px;
   right: 16px;
+  max-width: calc(100vw - 32px);
   overflow: hidden;
   border-radius: 12px;
   border: 1px solid var(--panel-border);
@@ -762,8 +755,9 @@ button.wide {
 }
 
 .minimap-ui button {
-  min-width: 24px;
-  padding: 2px 5px;
+  min-width: 28px;
+  min-height: 26px;
+  padding: 3px 6px;
   font-size: 10px;
   line-height: 1.2;
   border-radius: 6px;
@@ -1105,9 +1099,70 @@ button.wide {
   }
 }
 
-@media (max-width: 760px) {
+/* Narrower ride layouts: reserve the HUD columns first, then stack by media steps
+   so HUD, ride-top, guide and minimap never overlap at 1000/900/760 widths. */
+@media (max-width: 1100px) {
+  .ride-top {
+    left: 320px;
+    right: 16px;
+    max-width: none;
+    justify-content: flex-start;
+  }
+
+  .ride-guide {
+    top: 274px;
+    left: 16px;
+    transform: none;
+    max-width: min(360px, calc(100vw - 32px));
+  }
+
   .minimap {
-    top: 110px;
+    top: 82px;
+  }
+}
+
+@media (max-width: 980px) {
+  .minimap {
+    top: 132px;
+  }
+}
+
+@media (max-width: 760px) {
+  .hud {
+    left: 12px;
+    top: 12px;
+    min-width: 0;
+    width: 284px;
+  }
+
+  .ride-top {
+    left: 308px;
+    right: 12px;
+  }
+
+  .ride-guide {
+    top: 270px;
+    left: 12px;
+  }
+
+  .minimap {
+    right: 12px;
+  }
+}
+
+@media (max-width: 700px) {
+  .ride-top {
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .ride-top button,
+  .ride-top .status {
+    font-size: 12px;
+  }
+
+  .minimap {
+    top: 180px;
   }
 }
 

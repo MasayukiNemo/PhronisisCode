@@ -40,6 +40,15 @@ export function connectedGamepads(): Gamepad[] {
 
 export type DemoInputMode = 'idle' | 'tap' | 'hold';
 
+/** ArrowUp belongs to the page unless the user is editing a form control. */
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as { closest?: (selector: string) => unknown } | null;
+  if (!el || typeof el.closest !== 'function') return false;
+  return Boolean(
+    el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'),
+  );
+}
+
 const TAP_MIN_INTERVAL_MS = 150;
 const TAP_MAX_INTERVAL_MS = 2500;
 const TAP_HOLD_MS = 600;
@@ -75,7 +84,7 @@ export class KeyboardCadenceSource implements CadenceSource {
   }
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
-    if (e.code !== 'ArrowUp') return;
+    if (e.code !== 'ArrowUp' || isEditableTarget(e.target)) return;
     e.preventDefault();
     if (e.repeat || this.keyDown) return;
     this.keyDown = true;
@@ -84,7 +93,7 @@ export class KeyboardCadenceSource implements CadenceSource {
   };
   private readonly onKeyUp = (e: KeyboardEvent) => {
     if (e.code !== 'ArrowUp') return;
-    e.preventDefault();
+    if (!isEditableTarget(e.target)) e.preventDefault();
     this.keyDown = false;
   };
   private readonly onBlur = () => {
@@ -145,6 +154,11 @@ export class KeyboardCadenceSource implements CadenceSource {
 
     const heldSince = this.padDown ? this.padDownAt : this.keyDown ? this.keyDownAt : 0;
     if (heldSince > 0 && now - heldSince >= TAP_HOLD_MS) {
+      if (this.mode !== 'hold') {
+        // A short hold after taps must not fall back to stale tap intervals on release.
+        this.tapIntervals = [];
+        this.lastTapAt = 0;
+      }
       this.mode = 'hold';
       this.outputRpm = this.targetHoldRpm;
       return this.outputRpm;

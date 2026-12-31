@@ -7,9 +7,10 @@ local server keeps the BLE connection itself and exposes the latest cadence over
 
     python tools/cad70_bridge.py
 
-The web app polls http://127.0.0.1:8765/cadence once per second. If the bridge answers, the
+The web app polls http://127.0.0.1:8765/cadence about every 0.8 s. If the bridge answers, the
 app uses it automatically (no device chooser, survives browser reloads). If it is not
-running, the app falls back to the normal Web Bluetooth flow unchanged.
+running, the app falls back to the normal Web Bluetooth flow unchanged. The bridge is
+intended for local use only (bound to 127.0.0.1, no authentication).
 
 Requires: Python 3.9+ and `pip install bleak` (already used for the initial CAD70 test).
 """
@@ -61,9 +62,19 @@ class CadenceTracker:
                 self._reset_unlocked()
 
     def feed(self, data: bytes) -> None:
-        if len(data) < 5 or not (data[0] & 0x02):
+        if len(data) < 1:
             return
-        rev, crank_time = struct.unpack_from("<HH", data, 1)
+        flags = data[0]
+        # Crank revolution data must be present (bit 1).
+        if not (flags & 0x02):
+            return
+        offset = 1
+        # Wheel revolution data (bit 0) precedes crank data when present.
+        if flags & 0x01:
+            offset += 6
+        if len(data) < offset + 4:
+            return
+        rev, crank_time = struct.unpack_from("<HH", data, offset)
         now = time.monotonic()
         with self._lock:
             if self.last_notify > 0 and now - self.last_notify > CADENCE_TIMEOUT_S:

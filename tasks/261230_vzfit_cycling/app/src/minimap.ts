@@ -309,10 +309,12 @@ export class MiniMap {
   }
 
   setRoute(route: RouteData): void {
+    if (this.route === route) return;
     this.route = route;
     const bounds = new LngLatBounds();
     for (const p of route.points) bounds.extend([p.lon, p.lat]);
     this.routeBounds = bounds;
+    this.progressS = 0;
     this.lastProgressS = -1;
     if (this.ready) {
       this.drawRouteSources();
@@ -324,13 +326,12 @@ export class MiniMap {
 
   setTransitStops(stops: TransitStopAtRoute[]): void {
     const stations = stops.filter((s) => s.kind === 'station');
-    const data = transitGeoJson(stations) as unknown as FeatureCollection;
     const sig = stations
       .map((s) => `${s.name}|${s.lon.toFixed(5)},${s.lat.toFixed(5)}`)
       .join(';');
     if (sig === this.transitSig) return;
     this.transitSig = sig;
-    this.transitData = data;
+    this.transitData = transitGeoJson(stations) as unknown as FeatureCollection;
     this.drawTransit();
   }
 
@@ -348,10 +349,20 @@ export class MiniMap {
     return this.appliedZoom;
   }
 
+  private clampSizeToViewport(size: MiniMapSize): MiniMapSize {
+    if (typeof window === 'undefined') return size;
+    return {
+      width: Math.min(size.width, Math.max(120, window.innerWidth - 32)),
+      height: size.height,
+      zoom: size.zoom,
+    };
+  }
+
   applySize(size: MiniMapSize): void {
-    this.followZoom = clampMiniZoom(size.zoom);
-    this.container.style.width = `${size.width}px`;
-    this.container.style.height = `${size.height}px`;
+    const fitted = this.clampSizeToViewport(size);
+    this.followZoom = clampMiniZoom(fitted.zoom);
+    this.container.style.width = `${fitted.width}px`;
+    this.container.style.height = `${fitted.height}px`;
     if (this.map) this.map.resize();
     if (this.map && this.ready) {
       this.computeFit();
@@ -360,18 +371,21 @@ export class MiniMap {
   }
 
   show(size: MiniMapSize, center: [number, number]): void {
+    const fitted = this.clampSizeToViewport(size);
     this.visible = true;
     this.lastPos = center;
-    this.followZoom = clampMiniZoom(size.zoom);
+    this.followZoom = clampMiniZoom(fitted.zoom);
     this.container.classList.remove('hidden');
-    this.container.style.width = `${size.width}px`;
-    this.container.style.height = `${size.height}px`;
+    this.container.style.width = `${fitted.width}px`;
+    this.container.style.height = `${fitted.height}px`;
     this.ensure();
     if (this.map) {
       this.map.resize();
       if (this.ready) {
         this.computeFit();
         this.applyCamera(true);
+        this.drawTransit();
+        this.drawProgress(true);
         this.updateMarker();
       }
     }
@@ -386,9 +400,10 @@ export class MiniMap {
     this.lastPos = [lon, lat];
     this.heading = heading;
     this.progressS = s;
+    if (!this.visible) return;
     this.drawProgress();
     this.updateMarker();
-    if (!this.visible || !this.map || !this.ready) return;
+    if (!this.map || !this.ready) return;
     this.applyCamera();
   }
 }

@@ -18,6 +18,8 @@ export interface RouteData {
   ascent: number;
   /** True for intentional round-trip loops (start === end; keep the loop intact). */
   roundTrip?: boolean;
+  /** True when elevation was successfully fetched (even if every point is 0 m). */
+  elevationFetched?: boolean;
 }
 
 const EARTH_R = 6371008.8;
@@ -53,16 +55,32 @@ export function buildRoute(
   name: string,
 ): RouteData {
   if (points.length < 2) throw new Error('ルートの点が足りません');
+  for (const p of points) {
+    if (
+      !Number.isFinite(p.lon) ||
+      !Number.isFinite(p.lat) ||
+      !Number.isFinite(p.ele) ||
+      p.lon < -180 ||
+      p.lon > 180 ||
+      p.lat < -90 ||
+      p.lat > 90
+    ) {
+      throw new Error('ルートの座標が不正です');
+    }
+  }
   const cum: number[] = [0];
   let ascent = 0;
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1];
     const b = points[i];
-    cum.push(cum[i - 1] + haversine(a.lon, a.lat, b.lon, b.lat));
+    const step = haversine(a.lon, a.lat, b.lon, b.lat);
+    if (!Number.isFinite(step)) throw new Error('ルートの距離を計算できません');
+    cum.push(cum[i - 1] + step);
     ascent += Math.max(0, b.ele - a.ele);
   }
   const total = cum[cum.length - 1];
-  if (total < 1) throw new Error('ルートの距離がゼロです');
+  if (!Number.isFinite(total) || total < 1) throw new Error('ルートの距離がゼロです');
+  if (!Number.isFinite(ascent)) throw new Error('標高差を計算できません');
   return { name, source, points, cum, total, ascent };
 }
 
@@ -181,6 +199,10 @@ export function hasStartUturn(points: TrackPoint[], maxTravelM = 200): boolean {
 const LOOP_RADIUS_M = 15;
 const MIN_LOOP_M = 30;
 const MAX_LOOP_PASSES = 24;
+// Spatial hash cell size (~33 m lat / ~36 m lon at Japan): a 3x3 neighborhood always covers
+// the 15 m loop radius, turning the all-pairs scan into a near-linear pass.
+const LOOP_CELL_LAT = 0.0003;
+const LOOP_CELL_LON = 0.0004;
 
 export interface LoopTrimResult {
   route: RouteData;
@@ -216,21 +238,47 @@ export function removeTouchAndReturnLoops(route: RouteData): LoopTrimResult {
     const n = points.length;
     if (n < 4) break;
     const cum = cumulativeDistances(points);
+    const grid = new Map<string, number[]>();
+    const cellKey = (p: TrackPoint): string =>
+      `${Math.floor(p.lat / LOOP_CELL_LAT)}:${Math.floor(p.lon / LOOP_CELL_LON)}`;
     let bestI = -1;
     let bestJ = -1;
     let bestLen = 0;
-    for (let i = 0; i < n - 2; i++) {
-      const pi = points[i];
-      for (let j = i + 2; j < n; j++) {
-        const loopLen = cum[j] - cum[i];
-        if (loopLen < MIN_LOOP_M || loopLen <= bestLen) continue;
-        // Fast lat/lon pre-check (~22 m) before the trig calculation.
-        if (Math.abs(points[j].lat - pi.lat) > 0.0002) continue;
-        if (Math.abs(points[j].lon - pi.lon) > 0.0003) continue;
-        if (haversine(pi.lon, pi.lat, points[j].lon, points[j].lat) <= LOOP_RADIUS_M) {
-          bestI = i;
-          bestJ = j;
-          bestLen = loopLen;
+    for (let j = 0; j < n; j++) {
+      // Add point j-2 so only pairs with j >= i+2 are compared.
+      if (j >= 2) {
+        const i = j - 2;
+        const key = cellKey(points[i]);
+        const list = grid.get(key);
+        if (list) list.push(i);
+        else grid.set(key, [i]);
+      }
+      if (j < 2) continue;
+      const pj = points[j];
+      const cy = Math.floor(pj.lat / LOOP_CELL_LAT);
+      const cx = Math.floor(pj.lon / LOOP_CELL_LON);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const list = grid.get(`${cy + dy}:${cx + dx}`);
+          if (!list) continue;
+          for (const i of list) {
+            const loopLen = cum[j] - cum[i];
+            if (loopLen < MIN_LOOP_M) continue;
+            if (
+              loopLen < bestLen ||
+              (loopLen === bestLen && (bestI >= 0 && (i > bestI || (i === bestI && j >= bestJ))))
+            ) {
+              continue;
+            }
+            const pi = points[i];
+            if (Math.abs(pj.lat - pi.lat) > 0.0002) continue;
+            if (Math.abs(pj.lon - pi.lon) > 0.0003) continue;
+            if (haversine(pi.lon, pi.lat, pj.lon, pj.lat) <= LOOP_RADIUS_M) {
+              bestI = i;
+              bestJ = j;
+              bestLen = loopLen;
+            }
+          }
         }
       }
     }
@@ -247,6 +295,10 @@ export function removeTouchAndReturnLoops(route: RouteData): LoopTrimResult {
   }
   if (loops === 0) return { route, removedM: 0, loops: 0 };
   const trimmed = buildRoute(points, route.source, route.name);
+  // Preserve baked route metadata (ascent from scenario JSON, roundTrip, elevation flags).
+  trimmed.ascent = route.ascent;
+  if (route.roundTrip) trimmed.roundTrip = true;
+  if (route.elevationFetched !== undefined) trimmed.elevationFetched = route.elevationFetched;
   return { route: trimmed, removedM, loops };
 }
 

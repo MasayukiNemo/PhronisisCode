@@ -14,11 +14,33 @@ import {
 export class RoutingError extends Error {}
 
 const FETCH_TIMEOUT_MS = 10000;
+/** Whole-route budget so routing (including fallbacks and U-turn retries) finishes within 10 s. */
+export const ROUTE_TOTAL_BUDGET_MS = 9500;
+const PROVIDER_BUDGET_MS = {
+  valhalla: 4500,
+  brouter: 2500,
+  osrm: 2500,
+} as const;
 const MIN_ROUTE_DISTANCE_M = 5;
 const HEIGHT_CHUNK_POINTS = 2000;
 
+function errorName(e: unknown): string {
+  return typeof e === 'object' && e !== null && 'name' in e
+    ? String((e as { name?: unknown }).name)
+    : '';
+}
+
 function isAbortError(e: unknown): boolean {
   return e instanceof DOMException && e.name === 'AbortError';
+}
+
+/** Caller cancel (AbortController) must propagate; request timeouts stay fallback-able. */
+function isCallerAbort(e: unknown, signal?: AbortSignal): boolean {
+  return Boolean(signal?.aborted) || isAbortError(e);
+}
+
+function isTimeoutError(e: unknown): boolean {
+  return errorName(e) === 'TimeoutError';
 }
 
 function parseElevation(coords: unknown): TrackPoint[] {
@@ -29,7 +51,9 @@ function parseElevation(coords: unknown): TrackPoint[] {
     const lon = Number(c[0]);
     const lat = Number(c[1]);
     if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
-    const ele = Number.isFinite(Number(c[2])) ? Number(c[2]) : 0;
+    if (lon < -180 || lon > 180 || lat < -90 || lat > 90) continue;
+    const rawEle = Number(c[2]);
+    const ele = Number.isFinite(rawEle) ? Math.max(-10000, Math.min(10000, rawEle)) : 0;
     points.push({ lon, lat, ele });
   }
   if (points.length < 2) throw new RoutingError('ルートの点が足りません');
@@ -52,6 +76,9 @@ async function fetchJsonWithTimeout<T>(
   if (signal) {
     if (signal.aborted) controller.abort(signal.reason);
     else signal.addEventListener('abort', onAbort, { once: true });
+  }
+  if (timeoutMs <= 0) {
+    throw new DOMException('timeout', 'TimeoutError');
   }
   const timer = setTimeout(
     () => controller.abort(new DOMException('timeout', 'TimeoutError')),
@@ -81,6 +108,7 @@ export function decodePolyline6(shape: string): TrackPoint[] {
       if (index >= shape.length) return null;
       byte = shape.charCodeAt(index++) - 63;
       if (byte < 0) return null;
+      if (shift > 30) return null;
       result += (byte & 0x1f) * 2 ** shift;
       shift += 5;
     } while (byte >= 0x20);
@@ -93,7 +121,11 @@ export function decodePolyline6(shape: string): TrackPoint[] {
     if (dLon === null) break;
     lat += dLat;
     lon += dLon;
-    out.push({ lon: lon / 1e6, lat: lat / 1e6, ele: 0 });
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) break;
+    const latDeg = lat / 1e6;
+    const lonDeg = lon / 1e6;
+    if (latDeg < -90 || latDeg > 90 || lonDeg < -180 || lonDeg > 180) continue;
+    out.push({ lon: lonDeg, lat: latDeg, ele: 0 });
   }
   return out;
 }
@@ -101,9 +133,12 @@ export function decodePolyline6(shape: string): TrackPoint[] {
 async function fetchValhallaHeights(
   points: TrackPoint[],
   signal?: AbortSignal,
+  deadline = Date.now() + FETCH_TIMEOUT_MS,
 ): Promise<number[] | null> {
   const heights: number[] = [];
   for (let start = 0; start < points.length; start += HEIGHT_CHUNK_POINTS) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
     const chunk = points.slice(start, start + HEIGHT_CHUNK_POINTS);
     const body = { shape: chunk.map((p) => ({ lat: p.lat, lon: p.lon })) };
     let json: unknown;
@@ -119,7 +154,7 @@ async function fetchValhallaHeights(
           }
         },
         signal,
-        FETCH_TIMEOUT_MS,
+        Math.min(FETCH_TIMEOUT_MS, remaining),
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -127,14 +162,15 @@ async function fetchValhallaHeights(
         },
       );
     } catch (e) {
-      if (isAbortError(e)) throw e;
-      return null;
+      if (isCallerAbort(e, signal)) throw e;
+      // Keep elevation already fetched for earlier chunks.
+      break;
     }
     const arr = (json as { height?: unknown }).height;
-    if (!Array.isArray(arr) || arr.length !== chunk.length) return null;
+    if (!Array.isArray(arr) || arr.length !== chunk.length) break;
     for (const h of arr) heights.push(typeof h === 'number' && Number.isFinite(h) ? h : 0);
   }
-  return heights;
+  return heights.length > 0 ? heights : null;
 }
 
 /**
@@ -146,7 +182,10 @@ export async function fetchValhallaRoute(
   start: LonLat,
   end: LonLat,
   signal?: AbortSignal,
+  deadline = Date.now() + FETCH_TIMEOUT_MS,
 ): Promise<RouteData> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new RoutingError('Valhalla が応答しません（タイムアウト）');
   const body = {
     locations: [
       { lat: start.lat, lon: start.lon },
@@ -174,7 +213,7 @@ export async function fetchValhallaRoute(
         }
       },
       signal,
-      FETCH_TIMEOUT_MS,
+      Math.min(FETCH_TIMEOUT_MS, remaining),
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -182,9 +221,9 @@ export async function fetchValhallaRoute(
       },
     );
   } catch (e) {
-    if (isAbortError(e)) throw e;
+    if (isCallerAbort(e, signal)) throw e;
     if (e instanceof RoutingError) throw e;
-    if (e instanceof DOMException && e.name === 'TimeoutError') {
+    if (isTimeoutError(e)) {
       throw new RoutingError('Valhalla が応答しません（タイムアウト）');
     }
     throw new RoutingError('Valhalla に接続できません');
@@ -197,18 +236,23 @@ export async function fetchValhallaRoute(
   }
   let points = decodePolyline6(shape);
   if (points.length < 2) throw new RoutingError('Valhalla のルート座標が足りません');
-  const heights = await fetchValhallaHeights(points, signal);
+  const heights = await fetchValhallaHeights(points, signal, deadline);
   if (heights) {
     points = points.map((p, i) => ({ ...p, ele: heights[i] ?? 0 }));
   }
-  return buildRoute(points, 'valhalla', 'Valhalla 自転車ルート');
+  const route = buildRoute(points, 'valhalla', 'Valhalla 自転車ルート');
+  route.elevationFetched = heights !== null;
+  return route;
 }
 
 export async function fetchBrouterRoute(
   start: LonLat,
   end: LonLat,
   signal?: AbortSignal,
+  deadline = Date.now() + FETCH_TIMEOUT_MS,
 ): Promise<RouteData> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new RoutingError('BRouter が応答しません（タイムアウト）');
   // Keep commas and '|' literal: BRouter's HTTP API expects the raw lonlat list.
   const lonlats =
     `${start.lon.toFixed(6)},${start.lat.toFixed(6)}|` +
@@ -229,11 +273,12 @@ export async function fetchBrouterRoute(
         }
       },
       signal,
+      Math.min(FETCH_TIMEOUT_MS, remaining),
     );
   } catch (e) {
-    if (isAbortError(e)) throw e;
+    if (isCallerAbort(e, signal)) throw e;
     if (e instanceof RoutingError) throw e;
-    if (e instanceof DOMException && e.name === 'TimeoutError') {
+    if (isTimeoutError(e)) {
       throw new RoutingError('BRouter が応答しません（タイムアウト）');
     }
     throw new RoutingError('BRouter に接続できません');
@@ -250,7 +295,14 @@ export async function fetchBrouterRoute(
   return route;
 }
 
-async function fetchOsrmRoute(start: LonLat, end: LonLat, signal?: AbortSignal): Promise<RouteData> {
+async function fetchOsrmRoute(
+  start: LonLat,
+  end: LonLat,
+  signal?: AbortSignal,
+  deadline = Date.now() + FETCH_TIMEOUT_MS,
+): Promise<RouteData> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new RoutingError('OSRM が応答しません（タイムアウト）');
   const coords =
     `${start.lon.toFixed(6)},${start.lat.toFixed(6)};` + `${end.lon.toFixed(6)},${end.lat.toFixed(6)}`;
   const url =
@@ -269,11 +321,12 @@ async function fetchOsrmRoute(start: LonLat, end: LonLat, signal?: AbortSignal):
         }
       },
       signal,
+      Math.min(FETCH_TIMEOUT_MS, remaining),
     );
   } catch (e) {
-    if (isAbortError(e)) throw e;
+    if (isCallerAbort(e, signal)) throw e;
     if (e instanceof RoutingError) throw e;
-    if (e instanceof DOMException && e.name === 'TimeoutError') {
+    if (isTimeoutError(e)) {
       throw new RoutingError('OSRM が応答しません（タイムアウト）');
     }
     throw new RoutingError('OSRM に接続できません');
@@ -289,30 +342,41 @@ async function fetchOsrmRoute(start: LonLat, end: LonLat, signal?: AbortSignal):
   return buildRoute(points, 'osrm', 'OSRM 自転車ルート');
 }
 
-/** Try Valhalla first; fall back to BRouter and then FOSSGIS OSRM bike. */
+/** Try Valhalla first; fall back to BRouter and then FOSSGIS OSRM bike within the total budget. */
 async function fetchCyclingRoute(
   start: LonLat,
   end: LonLat,
   signal?: AbortSignal,
+  deadline = Date.now() + ROUTE_TOTAL_BUDGET_MS,
 ): Promise<RouteData> {
   const errors: string[] = [];
-  try {
-    return await fetchValhallaRoute(start, end, signal);
-  } catch (e) {
-    if (isAbortError(e)) throw e;
-    errors.push(e instanceof Error ? e.message : 'Valhalla に接続できません');
-  }
-  try {
-    return await fetchBrouterRoute(start, end, signal);
-  } catch (e) {
-    if (isAbortError(e)) throw e;
-    errors.push(e instanceof Error ? e.message : 'BRouter に接続できません');
-  }
-  try {
-    return await fetchOsrmRoute(start, end, signal);
-  } catch (e) {
-    if (isAbortError(e)) throw e;
-    errors.push(e instanceof Error ? e.message : 'OSRM に接続できません');
+  const stages: Array<{
+    label: string;
+    budgetMs: number;
+    fetchRoute: (
+      s: LonLat,
+      e: LonLat,
+      sig?: AbortSignal,
+      stageDeadline?: number,
+    ) => Promise<RouteData>;
+  }> = [
+    { label: 'Valhalla に接続できません', budgetMs: PROVIDER_BUDGET_MS.valhalla, fetchRoute: fetchValhallaRoute },
+    { label: 'BRouter に接続できません', budgetMs: PROVIDER_BUDGET_MS.brouter, fetchRoute: fetchBrouterRoute },
+    { label: 'OSRM に接続できません', budgetMs: PROVIDER_BUDGET_MS.osrm, fetchRoute: fetchOsrmRoute },
+  ];
+  for (const stage of stages) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      errors.push('ルート検索の時間予算を超えました');
+      break;
+    }
+    const stageDeadline = Date.now() + Math.min(stage.budgetMs, remaining);
+    try {
+      return await stage.fetchRoute(start, end, signal, stageDeadline);
+    } catch (e) {
+      if (isCallerAbort(e, signal)) throw e;
+      errors.push(e instanceof Error ? e.message : stage.label);
+    }
   }
   throw new RoutingError(errors.join('／'));
 }
@@ -322,7 +386,10 @@ function fallbackNotice(route: RouteData): string | undefined {
   if (route.source === 'osrm') {
     return 'Valhalla/BRouterの代わりにOSRMの自転車ルートを表示しています（標高データなし）';
   }
-  if (route.source === 'valhalla' && !routeHasElevation(route)) {
+  const elevationMissing =
+    route.elevationFetched === false ||
+    (route.elevationFetched === undefined && !routeHasElevation(route));
+  if (route.source === 'valhalla' && elevationMissing) {
     return 'Valhallaの標高データを取得できず、坂なしのコースを表示しています';
   }
   return undefined;
@@ -378,10 +445,12 @@ async function tryAdjustStart(
   end: LonLat,
   original: RouteData,
   signal?: AbortSignal,
+  deadline = Date.now() + ROUTE_TOTAL_BUDGET_MS,
 ): Promise<RouteResult | null> {
   for (const cand of startUturnCandidates(original.points)) {
+    if (deadline - Date.now() <= 0) break;
     try {
-      const route = await fetchCyclingRoute(cand, end, signal);
+      const route = await fetchCyclingRoute(cand, end, signal, deadline);
       if (hasStartUturn(route.points)) continue;
       if (route.total > original.total * 1.15 + 50) continue;
       const adjustedStart: LonLat = { lon: route.points[0].lon, lat: route.points[0].lat };
@@ -392,8 +461,8 @@ async function tryAdjustStart(
         warning: `始点がUターンしない位置へ自動調整されました（約${Math.round(moved)}m移動）`,
       };
     } catch (e) {
-      if (isAbortError(e)) throw e;
-      /* try the next candidate */
+      if (isCallerAbort(e, signal)) throw e;
+      /* try the next candidate while budget remains */
     }
   }
   return null;
@@ -422,11 +491,12 @@ export async function routeBetween(
   if (haversine(start.lon, start.lat, end.lon, end.lat) < MIN_ROUTE_DISTANCE_M) {
     return { route: null, error: '始点と終点が近すぎます（5m以上離して指定してください）' };
   }
+  const deadline = Date.now() + ROUTE_TOTAL_BUDGET_MS;
   let first: RouteData;
   try {
-    first = await fetchCyclingRoute(start, end, signal);
+    first = await fetchCyclingRoute(start, end, signal, deadline);
   } catch (e) {
-    if (isAbortError(e)) throw e;
+    if (isCallerAbort(e, signal)) throw e;
     const reason = e instanceof Error ? e.message : 'ルート生成に失敗しました';
     return {
       route: straightRoute(start, end),
@@ -440,7 +510,7 @@ export async function routeBetween(
   const trimWarning = [fallbackNote, trimmedFirst.warning].filter(Boolean).join(' / ') || undefined;
 
   if (hasStartUturn(first.points)) {
-    const fixed = await tryAdjustStart(start, end, first, signal);
+    const fixed = await tryAdjustStart(start, end, first, signal, deadline);
     if (fixed && fixed.route) {
       const trimmedFixed = applyEndpointTrim(fixed.route);
       const fixedNote = fallbackNotice(fixed.route);

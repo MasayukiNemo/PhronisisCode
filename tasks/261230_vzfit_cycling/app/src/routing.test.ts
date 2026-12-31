@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hasStartUturn, routeHasElevation } from './route';
-import { decodePolyline6, loadStaticRoute, routeBetween } from './routing';
+import {
+  decodePolyline6,
+  loadStaticRoute,
+  ROUTE_TOTAL_BUDGET_MS,
+  routeBetween,
+} from './routing';
 
 const UTURN = [
   [136.946948, 35.124515, 23.75],
@@ -274,24 +279,145 @@ describe('Valhalla primary routing', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('falls back to the straight course after three 10 s timeouts', async () => {
+  it('falls back to the straight course within the total 9.5 s routing budget', async () => {
     vi.useFakeTimers();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        (_input: unknown, init?: RequestInit) =>
-          new Promise<Response>((_resolve, reject) => {
-            init?.signal?.addEventListener('abort', () =>
-              reject(init.signal?.reason ?? new DOMException('aborted', 'AbortError')),
-            );
-          }),
-      ),
+    const fetchMock = vi.fn(
+      (_input: unknown, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(init.signal?.reason ?? new DOMException('aborted', 'AbortError')),
+          );
+        }),
     );
+    vi.stubGlobal('fetch', fetchMock);
     const pending = routeBetween(START, END);
-    await vi.advanceTimersByTimeAsync(30000);
+    await vi.advanceTimersByTimeAsync(ROUTE_TOTAL_BUDGET_MS - 1);
+    expect(fetchMock).toHaveBeenCalledTimes(3); // Valhalla/BRouter timed out, OSRM in flight
+    await vi.advanceTimersByTimeAsync(1);
     const result = await pending;
     expect(result.route?.source).toBe('fallback');
     expect(result.warning).toContain('タイムアウト');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('caps U-turn candidate retries by the total budget', async () => {
+    vi.useFakeTimers();
+    let routeCalls = 0;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('valhalla1.openstreetmap.de/route')) {
+        routeCalls++;
+        if (routeCalls === 1) return Promise.resolve(valhallaRouteResponse(UTURN));
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(init.signal?.reason ?? new DOMException('aborted', 'AbortError')),
+          );
+        });
+      }
+      if (url.includes('valhalla1.openstreetmap.de/height')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { shape: unknown[] };
+        return Promise.resolve(valhallaHeightResponse(body.shape.length));
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(init.signal?.reason ?? new DOMException('aborted', 'AbortError')),
+        );
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const startTime = Date.now();
+    const pending = routeBetween(START, END);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(ROUTE_TOTAL_BUDGET_MS);
+    const result = await pending;
+    expect(Date.now() - startTime).toBeLessThanOrEqual(ROUTE_TOTAL_BUDGET_MS + 50);
+    expect(result.route).not.toBeNull();
+    expect(result.warning).toContain('Uターン');
+    // Only the first retry candidate was attempted before the deadline expired.
+    expect(routeCalls).toBe(2);
+    expect(callsTo(fetchMock, 'brouter.de')).toBe(1);
+    expect(callsTo(fetchMock, 'routing.openstreetmap.de')).toBe(1);
+  });
+
+  it('adopts partial Valhalla heights when a later chunk fails', async () => {
+    const coords: number[][] = [];
+    for (let i = 0; i < 2001; i++) {
+      coords.push([136.9469 + i * 0.000001, 35.1245, 0]);
+    }
+    let heightCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/route')) return valhallaRouteResponse(coords);
+      if (url.includes('/height')) {
+        heightCalls++;
+        if (heightCalls === 1) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { shape: unknown[] };
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              shape: [],
+              height: Array.from({ length: body.shape.length }, () => 25),
+            }),
+          } as unknown as Response;
+        }
+        return { ok: false, status: 500 } as unknown as Response;
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await routeBetween(START, END);
+    expect(heightCalls).toBe(2);
+    expect(result.route?.source).toBe('valhalla');
+    expect(result.route?.elevationFetched).toBe(true);
+    expect(result.route?.points[0].ele).toBe(25);
+    expect(result.route?.points[2000].ele).toBe(0);
+    expect(result.warning).toBeUndefined();
+  });
+
+  it('does not warn when Valhalla succeeded with all-zero elevations (flat terrain)', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/route')) {
+        return valhallaRouteResponse([
+          [136.9469, 35.1245],
+          [136.94, 35.126],
+          [136.93, 35.127],
+        ]);
+      }
+      if (url.includes('/height')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { shape: unknown[] };
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            shape: [],
+            height: Array.from({ length: body.shape.length }, () => 0),
+          }),
+        } as unknown as Response;
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await routeBetween(START, END);
+    expect(result.route?.source).toBe('valhalla');
+    expect(routeHasElevation(result.route!)).toBe(false);
+    expect(result.route?.elevationFetched).toBe(true);
+    expect(result.warning).toBeUndefined();
+  });
+
+  it('rejects out-of-range coordinates from route responses', async () => {
+    const fetchMock = mockServices({
+      valhalla: () => [
+        [200, 35.1245],
+        [136.94, 95],
+      ],
+    });
+    const result = await routeBetween(START, END);
+    // Invalid geometry from a provider must not reach buildRoute; fallback path is used.
+    expect(result.route?.source).toBe('fallback');
+    expect(result.warning).toBeDefined();
+    expect(callsTo(fetchMock, 'valhalla1.openstreetmap.de/route')).toBe(1);
   });
 
   it('falls back to OSRM bike when Valhalla and BRouter fail', async () => {
@@ -344,6 +470,21 @@ describe('Valhalla primary routing', () => {
     const pending = routeBetween(START, END, controller.signal);
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('propagates a caller abort with a non-DOMException reason', async () => {
+    const fetchMock = vi.fn(
+      (_input: unknown, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const controller = new AbortController();
+    const pending = routeBetween(START, END, controller.signal);
+    controller.abort(new Error('ユーザーが中止'));
+    await expect(pending).rejects.toThrow('ユーザーが中止');
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

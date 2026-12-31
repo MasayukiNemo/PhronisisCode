@@ -6,7 +6,7 @@
 
 - リポジトリ全体の Mac 初期構築（git clone・hooks の有効化・opencode の起動）は `setup/mac_handover.md` を参照する。この文書は VZfit アプリを Mac で動かすための手順
 - macOS（Apple Silicon / Intel のどちらでも可）
-- Node.js `^20.19.0` または `>=22.12.0`（Vite 8 の要件。Node 22 LTS 推奨）: `node -v`
+- Node.js `^22.12.0` または `^24.0.0`（Node 24 LTS 推奨。`>=26` も可。Vite 8 と vitest 5 の要件）: `node -v`
 - Python 3.9 以上: `python3 --version`
 - ブラウザ: Google Chrome または Microsoft Edge（Web Bluetooth 用。Safari は Web Bluetooth 非対応）
 - ネット接続: 地図タイル（OpenFreeMap）と Valhalla ルーティングに必要。API キー・課金・バックエンドは不要
@@ -38,7 +38,7 @@ npm run dev
 
 - `npm run dev` → Chrome または Edge で `http://localhost:5173/` を開く
 - 本番ビルド確認: `npm run preview` → `http://localhost:4173/`
-- 期待結果: typecheck PASS、テスト 174 件 / 19 ファイル PASS、build PASS
+- 期待結果: typecheck PASS、全テスト PASS（件数は実行時に確認）、build PASS
 - ヘルスチェック（リポジトリルート基準のスクリプト）:
 
 ```bash
@@ -101,7 +101,7 @@ curl -s http://127.0.0.1:8765/cadence
 - CAD70 は省電力で切れるので、接続しないときはペダルを回して起こす
 - スマホの iGPSPORT アプリ・サイコン・他のタブが CAD70 に接続しているとつながらないので切る
 - OS の Bluetooth 設定で CAD70 を事前ペアリングしない方が安定する
-- ブリッジ未起動時の初回確認でブラウザのコンソールに `ERR_CONNECTION_REFUSED` が 1 行出るのは既知（動作に影響なし）。一度ブリッジを使うと `localStorage` の `vzfit.bridge.v1` を記憶し、以後 2 秒間隔で再試行する
+- ブリッジ未起動時の初回確認でブラウザのコンソールに `ERR_CONNECTION_REFUSED` が出るのは既知（動作に影響なし）。未使用時は約10秒間隔で低頻度再探索するので、後からブリッジを起動してもリロード不要。一度ブリッジを使うと `localStorage` の `vzfit.bridge.v1` を記憶し、以後 2 秒間隔で再試行する。起動直後の `sensor:false` 中は「ローカルブリッジ待機中（デモ走行可）」となり、↑ / パッドA のデモ入力が使える
 - ポート使用中なら `lsof -nP -iTCP:8765 -sTCP:LISTEN` で確認して古いブリッジを止める
 
 ## 5. CAD70 を Web Bluetooth で直接つなぐ場合（ブリッジなし）
@@ -120,7 +120,7 @@ Chrome または Edge で `http://localhost:5173/`（または `4173`）を開�
 | 症状 | 原因・対処 |
 |---|---|
 | `zsh: command not found: npm` | Node.js が未導入か PATH 外。Node 22 LTS を入れてターミナルを開き直す |
-| Vite が Node バージョンで失敗 | Node が古い。`^20.19.0` または `>=22.12.0` にする |
+| Vite / vitest が Node バージョンで失敗 | Node が古い。`^22.12.0` または `^24.0.0`（`>=26` も可）にする |
 | `npm install` でネイティブ依存が壊れる | Windows の `node_modules` をコピーした可能性。`rm -rf node_modules && npm install` |
 | `python3: command not found` / 古すぎる | Python 3.9 以上を python.org または Homebrew で入れる。`python3 --version` 確認 |
 | `ModuleNotFoundError: bleak` | `source .venv/bin/activate` を忘れているか未インストール。`python -m pip install bleak` |

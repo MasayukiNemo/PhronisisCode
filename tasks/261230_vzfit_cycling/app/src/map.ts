@@ -106,6 +106,8 @@ export class MapView {
   /** Layer visibilities saved when ride-only layer culling was applied. */
   private rideHiddenLayers: Array<{ id: string; visibility: 'visible' | 'none' }> = [];
   private rideLayersHidden = false;
+  /** Culling request made before the style finished loading; applied on load. */
+  private pendingRideCulling: boolean | null = null;
   /** Transit stops accumulated from already-loaded POI tiles for the current ride. */
   private rideRoute: RouteData | null = null;
   private transitStops: TransitStop[] = [];
@@ -161,15 +163,26 @@ export class MapView {
         this.applyBuildingScale(this.requestedBuildingScale);
       }
       this.scenery.apply(this.mode);
-      if (this.pendingRoute) {
-        const route = this.pendingRoute;
-        this.pendingRoute = null;
-        this.drawRoute(route);
-      }
       if (this.rideRoute) {
+        // enterRide() may run before the style is ready (slow network / quick load).
+        // Sync the ride route, culling and transit layers now that style layers exist.
+        this.pendingRoute = null;
+        this.setRideLayerCulling(true);
+        this.ensureRouteLayers();
+        this.setRouteData(lineFeature(this.rideRoute));
         this.ensureTransitLayers();
         this.setTransitVisibility(true);
         this.refreshTransitIfNeeded(true);
+      } else {
+        if (this.pendingRoute) {
+          const route = this.pendingRoute;
+          this.pendingRoute = null;
+          this.drawRoute(route);
+        }
+        if (this.pendingRideCulling !== null) {
+          const wanted = this.pendingRideCulling;
+          this.setRideLayerCulling(wanted);
+        }
       }
     });
     this.map.on('error', (e) => {
@@ -495,10 +508,15 @@ export class MapView {
 
   /** Hide style layers that do not contribute to the street-level ride view (labels, tunnels, etc.). */
   private setRideLayerCulling(hidden: boolean): void {
+    if (!this.styleReady) {
+      this.pendingRideCulling = hidden;
+      return;
+    }
+    this.pendingRideCulling = null;
     if (hidden === this.rideLayersHidden) return;
     if (hidden) {
       this.rideHiddenLayers = [];
-      for (const layer of this.map.getStyle().layers ?? []) {
+      for (const layer of this.map.getStyle()?.layers ?? []) {
         if (!isRideCulledLayer(layer)) continue;
         const prev = this.map.getLayoutProperty(layer.id, 'visibility');
         this.rideHiddenLayers.push({
@@ -577,6 +595,7 @@ export class MapView {
   }
 
   private setRouteData(data: Feature<LineString> | FeatureCollection): void {
+    if (!this.styleReady) return;
     const src = this.map.getSource(ROUTE_SOURCE) as GeoJSONSource | undefined;
     src?.setData(data);
   }
@@ -600,6 +619,7 @@ export class MapView {
   }
 
   clearRoute(): void {
+    this.pendingRoute = null;
     this.setRouteData(EMPTY);
   }
 
@@ -629,8 +649,7 @@ export class MapView {
     this.startMarker = null;
     this.endMarker?.remove();
     this.endMarker = null;
-    this.ensureRouteLayers();
-    this.setRouteData(lineFeature(route));
+    this.pendingRoute = null;
     this.hasRideState = false;
     this.rideRoute = route;
     this.transitStops = [];
@@ -640,6 +659,10 @@ export class MapView {
     this.transitEmptyTries = 0;
     this.lastTransitRefreshAt = 0;
     if (this.styleReady) {
+      this.ensureRouteLayers();
+      this.setRouteData(lineFeature(route));
+      const transitSrc = this.map.getSource(TRANSIT_SOURCE) as GeoJSONSource | undefined;
+      transitSrc?.setData(EMPTY);
       this.ensureTransitLayers();
       this.setTransitVisibility(true);
       this.refreshTransitIfNeeded(true);

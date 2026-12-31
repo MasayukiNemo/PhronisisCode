@@ -15,6 +15,7 @@ const items = files.map((f) => {
     startName: p.startName,
     viaNames: p.viaNames,
     endName: p.endName,
+    ...(p.roundTrip === true ? { roundTrip: true } : {}),
     description: p.description,
     file: `scenarios/${f}`,
     lengthKm: Number((p.trackLength / 1000).toFixed(2)),
@@ -22,8 +23,8 @@ const items = files.map((f) => {
 });
 items.sort((a, b) => a.km - b.km || a.id.localeCompare(b.id));
 const ts =
-  '// AUTO-GENERATED from public/scenarios by tools/rebuild-scenarios-index.mjs (loop-free routes).\n' +
-  'export interface ScenarioDef {\n  id: string;\n  km: number;\n  title: string;\n  startName: string;\n  viaNames: string[];\n  endName: string;\n  description: string;\n  /** Path relative to the site root (baked route with via points). */\n  file: string;\n  /** Actual measured route length in km. */\n  lengthKm: number;\n}\n\n' +
+  '// AUTO-GENERATED from public/scenarios by tools/rebuild-scenarios-index.mjs.\n' +
+  'export interface ScenarioDef {\n  id: string;\n  km: number;\n  title: string;\n  startName: string;\n  viaNames: string[];\n  endName: string;\n  /** True for intentional round-trip loops (start === end; keep the loop intact). */\n  roundTrip?: boolean;\n  description: string;\n  /** Path relative to the site root (baked route with via points). */\n  file: string;\n  /** Actual measured route length in km. */\n  lengthKm: number;\n}\n\n' +
   `export const SCENARIOS: ScenarioDef[] = ${JSON.stringify(items, null, 2)};\n\n` +
   'export function scenarioViaText(s: ScenarioDef): string {\n' +
   "  return [s.startName, ...s.viaNames, s.endName].join(' → ');\n" +

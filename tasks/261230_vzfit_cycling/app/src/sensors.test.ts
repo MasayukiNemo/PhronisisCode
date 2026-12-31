@@ -72,8 +72,18 @@ describe('KeyboardCadenceSource', () => {
   let now = 0;
   let win: ReturnType<typeof fakeWindow>;
 
-  function key(type: 'keydown' | 'keyup', repeat = false) {
-    win.dispatch(type, { code: 'ArrowUp', repeat, preventDefault() {} });
+  function key(
+    type: 'keydown' | 'keyup',
+    repeat = false,
+    target: unknown = null,
+    onPrevent?: () => void,
+  ) {
+    win.dispatch(type, {
+      code: 'ArrowUp',
+      repeat,
+      target,
+      preventDefault: () => onPrevent?.(),
+    });
   }
 
   function setup(pads: ArrayLike<Gamepad | null> = []) {
@@ -103,6 +113,53 @@ describe('KeyboardCadenceSource', () => {
     expect(source.currentMode).toBe('tap');
     // Taps stop -> idle after the timeout window.
     now += 1500;
+    expect(source.read()).toBe(0);
+    expect(source.currentMode).toBe('idle');
+    source.dispose();
+  });
+
+  it('ignores ArrowUp when an input/textarea/select/contenteditable has focus', () => {
+    now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    win = fakeWindow();
+    const source = setup();
+    const editable = {
+      closest: (selector: string) =>
+        selector.includes('input') ? { tagName: 'INPUT' } : null,
+    };
+    let prevented = false;
+    key('keydown', false, editable, () => {
+      prevented = true;
+    });
+    expect(prevented).toBe(false);
+    now += 500;
+    expect(source.read()).toBe(0);
+    // Outside editable controls ArrowUp still drives the demo source as before.
+    key('keydown', false, { closest: () => null }, () => {
+      prevented = true;
+    });
+    expect(prevented).toBe(true);
+    key('keyup', false, { closest: () => null });
+    source.dispose();
+  });
+
+  it('does not leak stale tap rpm after a short hold is released', () => {
+    now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    win = fakeWindow();
+    const source = setup();
+    for (let i = 0; i < 4; i++) {
+      key('keydown');
+      now += 60;
+      key('keyup');
+      now += 440; // 500ms taps -> 120 rpm
+    }
+    // Press again and hold long enough to become hold mode, then release.
+    key('keydown');
+    now += 700;
+    expect(source.read()).toBe(90);
+    key('keyup');
+    now += 50;
     expect(source.read()).toBe(0);
     expect(source.currentMode).toBe('idle');
     source.dispose();

@@ -8,6 +8,7 @@ const REMEMBER_KEY = 'vzfit.cad70.v1';
 const BASE_RETRY_MS = 1000;
 const MAX_RETRY_MS = 5000;
 const MAX_HIDDEN_RETRY_MS = 10000;
+const INITIAL_BRIDGE_RETRY_MS = 10000;
 
 interface RememberedDevice {
   id: string;
@@ -70,6 +71,7 @@ export class BleCadenceSensor implements CadenceSource {
   private remembered: RememberedDevice | null = readRememberedDevice();
   private bridgeEnabled = false;
   private bridgeActive = false;
+  private bridgeSensorOk = false;
   private bridgeDisposed = false;
   private bridgeTimer: number | null = null;
   private bridgeRpm = 0;
@@ -81,8 +83,14 @@ export class BleCadenceSensor implements CadenceSource {
     return this.state === 'connected';
   }
 
+  /** True only when the bridge has an actual live CAD70 connection. */
   get usingBridge(): boolean {
-    return this.bridgeActive;
+    return this.bridgeActive && this.bridgeSensorOk;
+  }
+
+  /** Bridge process answered but CAD70 is not connected yet; demo input stays available. */
+  get bridgeWaiting(): boolean {
+    return this.bridgeActive && !this.bridgeSensorOk;
   }
 
   /**
@@ -114,8 +122,11 @@ export class BleCadenceSensor implements CadenceSource {
       } else if (this.bridgeRetryAllowed) {
         // The bridge was used before but is currently down: keep retrying slowly.
         this.bridgeTimer = window.setTimeout(() => void poll(), 2000);
+      } else {
+        // First probe failed: keep a low-frequency re-search so starting the bridge later works
+        // without reloading the page (avoids noisy 2 s network errors before first use).
+        this.bridgeTimer = window.setTimeout(() => void poll(), INITIAL_BRIDGE_RETRY_MS);
       }
-      // First-ever probe failed and no bridge was seen before: stop (avoid noisy errors).
     };
     void poll();
   }
@@ -128,26 +139,49 @@ export class BleCadenceSensor implements CadenceSource {
       if (!res.ok) throw new Error('bridge');
       const data = (await res.json()) as { rpm?: unknown; sensor?: unknown };
       const rpm = Number(data.rpm);
-      this.bridgeRpm = Number.isFinite(rpm) ? Math.max(0, Math.min(240, rpm)) : 0;
       const sensorOk = data.sensor === true;
+      this.bridgeRpm = sensorOk && Number.isFinite(rpm) ? Math.max(0, Math.min(240, rpm)) : 0;
+      this.bridgeSensorOk = sensorOk;
       const detail = sensorOk
         ? 'ローカルブリッジ経由: CAD70 接続中（ペダルを回すとケイデンスが入る）'
         : 'ローカルブリッジ待機中: ペダルを回して CAD70 を起こして';
-      if (!this.bridgeActive) {
-        this.bridgeActive = true;
-        this.bridgeOwnsState = true;
-        this.setState('connected', detail);
-      } else if (this.bridgeOwnsState && (this.state !== 'connected' || this.detail !== detail)) {
-        this.setState('connected', detail);
+      this.bridgeActive = true;
+      if (sensorOk) {
+        // A live bridge sensor takes priority over Web Bluetooth (per README).
+        if (!this.bridgeOwnsState || this.state !== 'connected' || this.detail !== detail) {
+          this.bridgeOwnsState = true;
+          this.setState('connected', detail);
+        }
+      } else {
+        const bleActive = Boolean(this.characteristic) || this.state === 'connecting';
+        if (this.bridgeOwnsState || (!bleActive && this.state !== 'connected')) {
+          if (bleActive) {
+            // Do not clobber an active Web Bluetooth connection/wait with bridge waiting text.
+            this.bridgeOwnsState = false;
+          } else {
+            this.bridgeOwnsState = true;
+            if (this.state !== 'idle' || this.detail !== detail) {
+              this.setState('idle', detail);
+            }
+          }
+        }
       }
       return true;
     } catch {
       if (this.bridgeActive) {
         this.bridgeActive = false;
+        this.bridgeSensorOk = false;
         this.bridgeRpm = 0;
         if (this.bridgeOwnsState) {
           this.bridgeOwnsState = false;
-          if (!this.characteristic) this.setState('idle', '未接続（初回はデバイス選択が必要）');
+          if (this.characteristic) {
+            this.setState(
+              'connected',
+              `接続済み: ${this.device?.name ?? 'センサー'}（ペダルを回すとケイデンスが入る）`,
+            );
+          } else {
+            this.setState('idle', '未接続（初回はデバイス選択が必要）');
+          }
         }
       }
       return false;
@@ -201,7 +235,7 @@ export class BleCadenceSensor implements CadenceSource {
    * - 'unsupported': Web Bluetooth unavailable.
    */
   async startWait(): Promise<'waiting' | 'pair' | 'unsupported'> {
-    if (this.bridgeActive) return 'waiting';
+    if (this.usingBridge) return 'waiting';
     if (typeof navigator.bluetooth === 'undefined') {
       this.setState('error', 'このブラウザはWeb Bluetooth非対応です（Chrome/Edge推奨）');
       return 'unsupported';
@@ -225,7 +259,7 @@ export class BleCadenceSensor implements CadenceSource {
 
   /** First-time pairing / explicit re-pair via the browser's device chooser. */
   async connect(): Promise<void> {
-    if (this.bridgeActive) return;
+    if (this.usingBridge) return;
     if (typeof navigator.bluetooth === 'undefined') {
       this.setState('error', 'このブラウザはWeb Bluetooth非対応です（Chrome/Edge推奨）');
       return;
@@ -420,7 +454,7 @@ export class BleCadenceSensor implements CadenceSource {
   };
 
   read(): number {
-    if (this.bridgeActive) return this.bridgeRpm;
+    if (this.usingBridge) return this.bridgeRpm;
     if (this.state !== 'connected') return 0;
     if (this.lastNotify === 0 || this.lastMoveAt === 0) return 0;
     const now = performance.now();
@@ -458,7 +492,7 @@ export class BleCadenceSensor implements CadenceSource {
   }
 
   disconnect(): void {
-    if (this.bridgeActive) return;
+    if (this.usingBridge) return;
     this.loopToken++;
     this.autoReconnect = false;
     const device = this.device ?? this.knownDevice;
@@ -486,6 +520,10 @@ export class BleCadenceSensor implements CadenceSource {
       window.clearTimeout(this.bridgeTimer);
       this.bridgeTimer = null;
     }
+    this.bridgeActive = false;
+    this.bridgeSensorOk = false;
+    this.bridgeRpm = 0;
+    this.bridgeOwnsState = false;
     this.disconnect();
   }
 }

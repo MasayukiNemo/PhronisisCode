@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   entryToRoute,
   historyDistanceM,
+  HISTORY_MAX_POINTS,
   MAX_HISTORY,
   parseHistory,
   saveHistory,
@@ -115,6 +116,47 @@ describe('history', () => {
     expect(parsed.length).toBe(1);
     expect(parsed[0].points.length).toBe(entry.points.length - 1);
     expect(parsed[0].points.every((p) => Math.abs(p.lon) <= 180)).toBe(true);
+  });
+
+  it('validates start/end ranges, ascent, elevation and point-count instead of truncating', () => {
+    const base = toHistoryEntry({ route: fakeRoute(), start: START, end: END }, 10);
+
+    const badStart = { ...base, start: { lon: 200, lat: 35.12 } };
+    expect(parseHistory(JSON.stringify([badStart]))).toEqual([]);
+
+    const badEnd = { ...base, end: { lon: 136.9, lat: 91 } };
+    expect(parseHistory(JSON.stringify([badEnd]))).toEqual([]);
+
+    const badAscent = { ...base, ascent: -5 };
+    expect(parseHistory(JSON.stringify([badAscent]))).toEqual([]);
+
+    const hugeEle = {
+      ...base,
+      points: base.points.map((p, i) => (i === 0 ? { ...p, ele: 99999 } : p)),
+    };
+    const parsedEle = parseHistory(JSON.stringify([hugeEle]));
+    expect(parsedEle[0].points[0].ele).toBe(10000);
+
+    const tooMany = {
+      ...base,
+      points: Array.from({ length: HISTORY_MAX_POINTS + 1 }, () => ({
+        lon: 136.9,
+        lat: 35.12,
+        ele: 0,
+      })),
+    };
+    expect(parseHistory(JSON.stringify([tooMany]))).toEqual([]);
+
+    const overLimitRoute = buildRoute(
+      Array.from({ length: HISTORY_MAX_POINTS + 1 }, (_, i) => ({
+        lon: 136.9 + i * 0.000001,
+        lat: 35.12,
+        ele: 0,
+      })),
+      'brouter',
+      'too many',
+    );
+    expect(() => toHistoryEntry({ route: overLimitRoute, start: START, end: END })).toThrow();
   });
 
   it('drops the oldest entries when localStorage quota is exceeded', () => {

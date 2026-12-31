@@ -235,6 +235,8 @@ let lastCueLookupAt = 0;
 let lastLocAt = 0;
 let lastLocPos: LonLat | null = null;
 let lastLocMissing = false;
+let lastLocRoadResolved = false;
+let lastLocAreaResolved = false;
 let locFailStreak = 0;
 let locAreaFailStreak = 0;
 let lastLocRoadText = '';
@@ -431,7 +433,9 @@ function syncMiniControls(): void {
   const label = miniSettings.mode === 'small' ? '小' : miniSettings.mode === 'large' ? '大' : 'なし';
   els.btnMinimap.textContent = `ミニ地図: ${label}`;
   for (const btn of mmModeButtons) {
-    btn.classList.toggle('active', btn.dataset.mmMode === miniSettings.mode);
+    const active = btn.dataset.mmMode === miniSettings.mode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
   }
   const routeActive = miniSettings.view === 'route';
   els.mmViewRoute.classList.toggle('active', routeActive);
@@ -484,7 +488,9 @@ const buildingButtons = Array.from(
 function applyBuilding(): void {
   for (const btn of buildingButtons) {
     const v = Number(btn.dataset.building);
-    btn.classList.toggle('active', Math.abs(v - normalizeBuilding(cam.building)) < 0.001);
+    const active = Math.abs(v - normalizeBuilding(cam.building)) < 0.001;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
   }
 }
 
@@ -653,7 +659,11 @@ for (const btn of mapModeButtons) {
 }
 
 function updatePickButtons(): void {
-  for (const btn of pickButtons) btn.classList.toggle('active', btn.dataset.pick === pickMode);
+  for (const btn of pickButtons) {
+    const active = btn.dataset.pick === pickMode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
 }
 
 function isDefaultStart(): boolean {
@@ -678,9 +688,17 @@ function setPickMode(mode: 'start' | 'end'): void {
   }
 }
 
+const DEFAULT_ROUTE_NAMES = new Set([
+  'BRouter ルート',
+  'Valhalla 自転車ルート',
+  'OSRM 自転車ルート',
+  '簡易コース（直線・坂なし）',
+  'シナリオコース',
+]);
+
 function historyLabel(entry: HistoryEntry): string {
   const km = (historyDistanceM(entry) / 1000).toFixed(2);
-  const named = entry.name && entry.name !== 'BRouter ルート' ? `${entry.name} ・ ` : '';
+  const named = entry.name && !DEFAULT_ROUTE_NAMES.has(entry.name) ? `${entry.name} ・ ` : '';
   return `${named}${entry.start.lat.toFixed(4)}, ${entry.start.lon.toFixed(4)} → ${entry.end.lat.toFixed(4)}, ${entry.end.lon.toFixed(4)} ・ ${km}km`;
 }
 
@@ -721,7 +739,13 @@ function renderHistory(): void {
 
 function recordHistory(): void {
   if (!route || !start || !end || route.source === 'fallback') return;
-  const next = upsertHistory(historyEntries, { route, start, end });
+  let next: HistoryEntry[];
+  try {
+    next = upsertHistory(historyEntries, { route, start, end });
+  } catch (e) {
+    console.warn('履歴を作成できませんでした', e);
+    return;
+  }
   const saved = saveHistory(next);
   if (saved) {
     historyEntries = saved;
@@ -743,6 +767,7 @@ function loadHistoryEntry(entry: HistoryEntry): void {
   }
   routeWarning = null;
   els.scenarioPanel.classList.add('hidden');
+  syncPanelAria();
   start = { lon: entry.start.lon, lat: entry.start.lat };
   end = { lon: entry.end.lon, lat: entry.end.lat };
   pickMode = 'end';
@@ -766,7 +791,8 @@ function syncMiniVisibility(): void {
     screen === 'ride' &&
     r !== null &&
     miniSettings.mode !== 'none' &&
-    els.camPanel.classList.contains('hidden');
+    els.camPanel.classList.contains('hidden') &&
+    els.modelInfo.classList.contains('hidden');
   if (!show || !r) {
     minimap.hide();
     return;
@@ -902,6 +928,7 @@ function loadQuickNow(): void {
   route = savedRoute;
   routeWarning = null;
   els.scenarioPanel.classList.add('hidden');
+  syncPanelAria();
   start = { lon: savedRoute.points[0].lon, lat: savedRoute.points[0].lat };
   const last = savedRoute.points[savedRoute.points.length - 1];
   end = { lon: last.lon, lat: last.lat };
@@ -921,6 +948,8 @@ function loadQuickNow(): void {
     lastLocAt = 0;
     lastLocPos = null;
     lastLocMissing = false;
+    lastLocRoadResolved = false;
+    lastLocAreaResolved = false;
     lastTransitTickAt = 0;
     lastMiniAt = 0;
     lastHudAt = 0;
@@ -1009,6 +1038,9 @@ async function buildRouteFromSelection(): Promise<void> {
       : 'ルート生成完了（地図クリックで終点変更／「始点」で始点変更）';
   } catch (e) {
     if (seq !== routeSeq || isAbortError(e)) return;
+    route = null;
+    routeWarning = null;
+    mapView.clearRoute();
     els.preview.classList.add('hidden');
     els.setupHint.textContent =
       e instanceof Error ? `ルート生成に失敗: ${e.message}` : 'ルート生成に失敗しました';
@@ -1060,6 +1092,7 @@ async function loadScenario(def: ScenarioDef): Promise<void> {
   const seq = ++routeSeq;
   const controller = beginRouteRequest();
   els.scenarioPanel.classList.add('hidden');
+  syncPanelAria();
   els.setupHint.textContent = `シナリオ「${def.title}」を読み込み中...`;
   els.preview.classList.add('hidden');
   try {
@@ -1094,6 +1127,7 @@ function clearSelection(): void {
   mapView.setMarkers(start, null);
   els.preview.classList.add('hidden');
   els.scenarioPanel.classList.add('hidden');
+  syncPanelAria();
   pickMode = 'end';
   updatePickButtons();
   els.setupHint.textContent = DEFAULT_HINT;
@@ -1105,6 +1139,9 @@ function disposeDemoSource(): void {
 }
 
 function startRide(): void {
+  routeSeq++;
+  currentAbort?.abort();
+  currentAbort = null;
   if (!route) return;
   engine = new RideEngine(route, developmentM);
   disposeDemoSource();
@@ -1117,6 +1154,7 @@ function startRide(): void {
   els.modelInfo.classList.add('hidden');
   els.camPanel.classList.add('hidden');
   els.scenarioPanel.classList.add('hidden');
+  syncPanelAria();
   syncCamInputs();
   renderPresetRows();
   els.demoHint.classList.remove('hidden');
@@ -1200,6 +1238,8 @@ function resetRideGuidance(r: RouteData): void {
   lastLocAt = 0;
   lastLocPos = null;
   lastLocMissing = false;
+  lastLocRoadResolved = false;
+  lastLocAreaResolved = false;
   locFailStreak = 0;
   locAreaFailStreak = 0;
   lastLocRoadText = '';
@@ -1263,14 +1303,21 @@ function updateNavigationHud(pos: RoutePoint): void {
     if (moved || lastLocAt === 0 || lastLocMissing) {
       lastLocAt = now;
       lastLocPos = { lon: pos.lon, lat: pos.lat };
+      // Each attempt is evaluated fresh; a field missing now must stay unresolved until
+      // it is found again (or fails 3 times), even if the previous position had it.
+      lastLocRoadResolved = false;
+      lastLocAreaResolved = false;
       const loc = mapView.locate(pos.lon, pos.lat);
-      lastLocMissing = !loc.road && !loc.area;
       if (loc.road) {
         locFailStreak = 0;
         lastLocRoadText = loc.road;
+        lastLocRoadResolved = true;
       } else {
         locFailStreak++;
-        if (locFailStreak >= 3) lastLocRoadText = '道路名なし';
+        if (locFailStreak >= 3) {
+          lastLocRoadText = '道路名なし';
+          lastLocRoadResolved = true;
+        }
       }
       if (loc.road || locFailStreak >= 3) {
         setText(els.hudRoad, lastLocRoadText);
@@ -1279,16 +1326,20 @@ function updateNavigationHud(pos: RoutePoint): void {
       if (loc.area) {
         locAreaFailStreak = 0;
         lastLocAreaText = `${loc.area} 付近`;
+        lastLocAreaResolved = true;
       } else {
         locAreaFailStreak++;
         if (locAreaFailStreak >= 3) {
           lastLocAreaText = `${pos.lat.toFixed(4)}, ${pos.lon.toFixed(4)}`;
+          lastLocAreaResolved = true;
         }
       }
       if (loc.area || locAreaFailStreak >= 3) {
         setText(els.hudArea, lastLocAreaText);
         setText(els.sbArea, lastLocAreaText);
       }
+      // Keep retrying while stopped until both road and area resolve (or hit 3 failures).
+      lastLocMissing = !lastLocRoadResolved || !lastLocAreaResolved;
     }
   }
   // Transit (station / bus stop) guidance: refresh from loaded POI tiles at most once a second.
@@ -1481,6 +1532,8 @@ function updatePadStatus(): void {
           : sensor.usingBridge
             ? sensor.detail
             : 'CAD70 接続済み: ペダルを回すとケイデンスが入ります';
+    } else if (sensor.bridgeWaiting) {
+      hint = 'デモ入力（ブリッジ待機中）: ↑ / パッドA で漕ぐ（CAD70を起こすと自動で実測へ）';
     } else if (sensor.state === 'connecting') {
       hint = 'CAD70 再接続待機中: ペダルを回して起こして';
     } else if (rideBleNotice) {
@@ -1565,6 +1618,9 @@ function updateRideSourceDisplay(): void {
   if (sensor.connected) {
     els.rideSource.textContent = sensor.usingBridge ? 'CAD70 接続中（ブリッジ）' : 'CAD70 接続中';
     els.rideSource.dataset.state = 'connected';
+  } else if (sensor.bridgeWaiting) {
+    els.rideSource.textContent = 'ローカルブリッジ待機中（デモ走行可）';
+    els.rideSource.dataset.state = 'idle';
   } else if (sensor.state === 'connecting') {
     els.rideSource.textContent = 'CAD70 再接続待機中...';
     els.rideSource.dataset.state = 'connecting';
@@ -1591,11 +1647,13 @@ sensor.onState = (state: SensorState, detail: string) => {
   els.bleStatus.dataset.state = state;
   els.btnConnect.textContent = sensor.usingBridge
     ? 'ローカルブリッジ使用中'
-    : state === 'connected'
-      ? 'CAD70を切断'
-      : state === 'connecting'
-        ? '待機中...'
-        : 'CAD70を接続';
+    : sensor.bridgeWaiting
+      ? 'Web Bluetoothを接続'
+      : state === 'connected'
+        ? 'CAD70を切断'
+        : state === 'connecting'
+          ? '待機中...'
+          : 'CAD70を接続';
   els.btnConnect.disabled = state === 'connecting' || sensor.usingBridge;
   if (state === 'connected' || state === 'connecting') rideBleNotice = null;
   syncBlePanels();
@@ -1625,10 +1683,12 @@ els.btnRideBle.addEventListener('click', () => {
 els.btnSeed.addEventListener('click', () => {
   renderScenarioList();
   els.scenarioPanel.classList.remove('hidden');
+  syncPanelAria();
 });
 
 els.btnScenarioClose.addEventListener('click', () => {
   els.scenarioPanel.classList.add('hidden');
+  syncPanelAria();
 });
 
 els.btnClear.addEventListener('click', () => {
@@ -1704,6 +1764,8 @@ for (const btn of pickButtons) {
 }
 
 els.btnHistoryClear.addEventListener('click', () => {
+  if (historyEntries.length === 0) return;
+  if (!window.confirm('履歴をすべて削除しますか？')) return;
   historyEntries = [];
   saveHistory(historyEntries);
   renderHistory();
@@ -1713,9 +1775,20 @@ els.btnRide.addEventListener('click', () => {
   startRide();
 });
 
+function syncPanelAria(): void {
+  const camOpen = !els.camPanel.classList.contains('hidden');
+  const infoOpen = !els.modelInfo.classList.contains('hidden');
+  const scenarioOpen = !els.scenarioPanel.classList.contains('hidden');
+  els.btnCam.setAttribute('aria-expanded', String(camOpen));
+  els.btnInfo.setAttribute('aria-expanded', String(infoOpen));
+  els.btnSeed.setAttribute('aria-expanded', String(scenarioOpen));
+}
+
 els.btnInfo.addEventListener('click', () => {
   els.modelInfo.classList.toggle('hidden');
   els.camPanel.classList.add('hidden');
+  syncPanelAria();
+  syncMiniVisibility();
 });
 
 els.btnCam.addEventListener('click', () => {
@@ -1727,7 +1800,23 @@ els.btnCam.addEventListener('click', () => {
     renderPresetRows();
     applyBuilding();
   }
+  syncPanelAria();
   syncMiniVisibility();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  let closed = false;
+  for (const panel of [els.modelInfo, els.camPanel, els.scenarioPanel, els.bleGuide]) {
+    if (!panel.classList.contains('hidden')) {
+      panel.classList.add('hidden');
+      closed = true;
+    }
+  }
+  if (closed) {
+    syncPanelAria();
+    syncMiniVisibility();
+  }
 });
 
 els.btnMinimap.addEventListener('click', () => {
@@ -1787,7 +1876,8 @@ function readMiniSizeInputs(): void {
   if (
     screen === 'ride' &&
     miniSettings.mode !== 'none' &&
-    els.camPanel.classList.contains('hidden')
+    els.camPanel.classList.contains('hidden') &&
+    els.modelInfo.classList.contains('hidden')
   ) {
     minimap.applySize(activeMiniSize());
     applyMiniState();
@@ -1851,7 +1941,8 @@ document.querySelectorAll<HTMLButtonElement>('[data-preset-save]').forEach((btn)
 
 els.btnCamReset.addEventListener('click', () => {
   Object.assign(cam, DEFAULT_CAM);
-  activePreset = 0;
+  // Reset is a custom camera state; keep the saved P1 preset untouched and unhighlighted.
+  activePreset = null;
   syncCamInputs();
   renderPresetRows();
   applyBuilding();
@@ -1883,6 +1974,11 @@ updateFpsButtons();
 renderScenarioList();
 renderHistory();
 applyBuilding();
+window.addEventListener('resize', () => {
+  if (screen === 'ride' && miniSettings.mode !== 'none') {
+    minimap.applySize(activeMiniSize());
+  }
+});
 mapView.setMarkers(start, null);
 els.setupHint.textContent = DEFAULT_HINT;
 if (import.meta.env.DEV) {

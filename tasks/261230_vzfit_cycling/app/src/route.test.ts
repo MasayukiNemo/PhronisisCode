@@ -75,6 +75,39 @@ describe('route', () => {
   it('returns zero grade when elevation is marked absent', () => {
     expect(gradeAt(line, line.total / 2, 60, 0.15, false)).toBe(0);
   });
+
+  it('rejects invalid coordinates and non-finite totals', () => {
+    expect(() =>
+      buildRoute(
+        [
+          { lon: Number.NaN, lat: 35.12, ele: 0 },
+          { lon: 136.9, lat: 35.13, ele: 0 },
+        ],
+        'brouter',
+        'bad',
+      ),
+    ).toThrow();
+    expect(() =>
+      buildRoute(
+        [
+          { lon: 200, lat: 35.12, ele: 0 },
+          { lon: 136.9, lat: 35.13, ele: 0 },
+        ],
+        'brouter',
+        'bad',
+      ),
+    ).toThrow();
+    expect(() =>
+      buildRoute(
+        [
+          { lon: 136.9, lat: 35.12, ele: 0 },
+          { lon: 136.9, lat: 35.13, ele: Number.POSITIVE_INFINITY },
+        ],
+        'brouter',
+        'bad',
+      ),
+    ).toThrow();
+  });
 });
 
 describe('hasStartUturn', () => {

@@ -1,5 +1,5 @@
-// Curated 36 scenario courses (6 per distance 5/10/20/30/40/50 km).
-// Each course is a distinct start -> goal landmark pair; no landmark repeats within a distance.
+// Curated 54 scenario courses (9 per distance 5/10/20/30/40/50 km: 6 one-way + 3 round-trip).
+// Each course uses distinct landmarks; no landmark repeats within a distance.
 // Routing: Valhalla bicycle with use_roads=0.9 / use_living_streets=0.1 (fewer narrow-alley turns),
 // elevation from Valhalla /height.
 // Usage: node tools/generate-scenarios.mjs

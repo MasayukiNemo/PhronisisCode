@@ -194,6 +194,21 @@
 9. P2-21〜26 BLEブリッジ/SW/キャッシュ/worker/プライバシー堅牢化
 10. P2-34〜37 ドキュメント・ツール・文言同期、P2-1〜10 アーキテクチャ分割と性能改善
 
+## 対応状況（`tasks/261231_vzfit_fixes` にて対応）
+
+- P1-1〜P1-10: 全件対応済み。
+  - P1-1 未ロード時のカリング保留＋load時同期、`clearRoute`の`pendingRoute`クリア、MapLibreモック回帰テスト追加
+  - P1-2 ブリッジ`sensor:false`時は`connected=false`/デモ入力継続、`bridgeWaiting`表示、テスト追加
+  - P1-3 `syncMiniVisibility`に推定モデルパネル条件追加、`btnInfo`で同期、ブラウザで開閉復帰を確認
+  - P1-4 HUD/ride-top/guide/minimapの配置をメディアクエリで分離、iframe幅1200/1100/1000/980/900/760で重なりゼロを実測（600は追加調整）
+  - P1-5 ArrowUpの入力フォーカス時無視＋テスト
+  - P1-6 Wake Lockのrelease購読・世代トークン・disableレース修正＋テスト
+  - P1-7 MAC_SETUPのNode要件更新、package.json engines追加＋lockfile整合
+  - P1-8 ルーティング全体9.5秒予算（Valhalla 4.5s/BRouter 2.5s/OSRM 2.5s）、Uターン再探索も予算内、部分標高採用、テスト追加
+  - P1-9 rebuildツールのroundTrip対応、実JSON54本の距離/標高/roundTrip/端点検証テスト、loadStaticRoute実JSONテスト、index.html 9コース表記
+  - P1-10 MapView・WakeLock・sensors・BLEブリッジ・routing・scenario実JSONの回帰テスト追加（main.ts全DOM配線は引き続き将来課題）
+- P2: P2-11〜20、P2-23〜25、P2-27〜37を対応。P2-16はループ除去の3x3空間グリッド化まで対応（履歴30000点の上限引き下げ・プロファイル全点SVGの間引きは残課題）。P2-21は一部対応（Python CSC wheelフラグ、初回probe失敗後の10秒再探索、README整合。UIからのブリッジ停止、ブリッジ検出時のGATT明示切断、NotFoundErrorの恒久扱い見直し、非表示タブの再接続上限は残課題）。P2-26はREADMEに座標送信・ローカル保存・PNA注意を反映（ルーターURLの差し替え設定化は未対応）。残課題: P2-1〜10の大規模設計整理（main.ts分割、設定スキーマ共通化、storage key共通化、MapView/MiniMap共通化、クイック読込二重初期化、rAF停止、テストヘルパ共通化等）、P2-21の上記残り、P2-22（ブリッジCORS/Host制限）、P2-26のルーターURL差し替え。
+
 ## 確認状態
 
 - Kaiが実コードで再確認: P1-1（MapLibre `Style.serialize()` の未ロードundefined）、P1-2（ble/main/README）、P1-3（btnInfo/syncMiniVisibility/CSS）、P1-5（sensors）、P1-6（wakelock）、P1-7（vitest/vite engines実測）、P1-8（routing/tests/brief）、P1-9（rebuildツールコード・画面文言）、P1-10（テストファイル一覧）、P2の主要なコード箇所。テスト179件/20ファイルを実行してPASS確認。

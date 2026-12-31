@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="data:," />
-    <title>ブラウザサイクリング（骨格）</title>
+    <title>VZfit風ブラウザサイクリング</title>
   </head>
   <body>
     <div id="app">
@@ -17,8 +17,8 @@
           <p id="setup-hint" class="hint" aria-live="polite">終点をクリック（始点: 田辺通四丁目17付近）</p>
           <div class="pick-row">
             <span>地図クリックで設定</span>
-            <button id="pick-start" type="button" data-pick="start">始点</button>
-            <button id="pick-end" type="button" data-pick="end" class="active">終点</button>
+            <button id="pick-start" type="button" data-pick="start" aria-pressed="false">始点</button>
+            <button id="pick-end" type="button" data-pick="end" class="active" aria-pressed="true">終点</button>
           </div>
           <div class="seg-row">
             <span>地図表示</span>
@@ -26,7 +26,7 @@
             <button type="button" data-map-mode="scenery" aria-pressed="false">情景</button>
           </div>
           <div class="row">
-            <button id="btn-seed" type="button">シナリオ</button>
+            <button id="btn-seed" type="button" aria-controls="scenario-panel" aria-expanded="false">シナリオ</button>
             <button id="btn-clear" type="button" class="ghost">クリア</button>
           </div>
           <div class="row quick-row">
@@ -52,7 +52,7 @@
             を一定リズムでタップ（長押し90rpm）
           </p>
           <p id="pad-status" class="tiny">
-            ゲームパッド: 未接続（接続後、Aボタンを一度押すと認識。A押下でペダル代わり）
+            ゲームパッド: 未接続（接続してページ上でどれかボタンを押すと認識。↑キーでも回せる）
           </p>
           <div class="history">
             <div class="history-head">
@@ -69,7 +69,7 @@
             <button id="btn-scenario-close" type="button" class="ghost mini">閉じる</button>
           </div>
           <p class="tiny">
-            距離を選んで、その距離の6コースからシナリオを選ぶ（始点・経由地・終点で生成済み）。
+            距離を選んで、その距離の9コース（片道6・往復3）からシナリオを選ぶ（始点・経由地・終点で生成済み）。
           </p>
           <div id="scenario-tabs" class="scenario-tabs"></div>
           <div id="scenario-list" class="scenario-list"></div>
@@ -77,7 +77,7 @@
 
         <div id="ble-guide" class="panel ble-guide hidden">
           <h3>CAD70を接続</h3>
-          <p>CAD70はスリープします。ペダルを回して起こしてからデバイスを選んでくれ。</p>
+          <p>CAD70はスリープします。ペダルを回して起こしてからデバイスを選んでください。</p>
           <ol>
             <li>ペダルを2〜3回回してCAD70を起こす（回している間だけ電波を出します）</li>
             <li>「デバイスを選ぶ」を押して、一覧から CAD70 を選ぶ</li>
@@ -93,10 +93,10 @@
 
         <div id="ble-wait" class="panel ble-guide hidden">
           <h3>CAD70を待機中</h3>
-          <p>ペダルを2〜3回回して起こしてくれ。認識したら自動で接続します。</p>
+          <p>ペダルを2〜3回回して起こしてください。認識したら自動で接続します。</p>
           <p class="tiny">
-            CAD70は省電力に入りやすい。接続が切れても、またペダルを回せば自動で再接続を試みる。
-            他の機器（スマホアプリ・サイコン）が接続中なら切ってくれ。
+            CAD70は省電力に入りやすい。接続が切れても、またペダルを回せば自動で再接続を試みます。
+            他の機器（スマホアプリ・サイコン）が接続中なら切ってください。
           </p>
           <div class="row">
             <button id="btn-ble-stop" type="button" class="ghost">待機をやめる</button>
@@ -170,14 +170,14 @@
           <button id="btn-ride-ble" type="button" class="hidden">CAD70</button>
           <button id="btn-quick-save" type="button" title="今の走行状態（位置・時間・カメラ・設定）を保存">クイック保存</button>
           <span id="quick-announce" class="sr-only" aria-live="polite"></span>
-          <button id="btn-minimap" type="button">ミニ地図: 小</button>
-          <button id="btn-cam" type="button">視点</button>
-          <button id="btn-info" type="button">推定モデル</button>
+          <button id="btn-minimap" type="button" aria-controls="minimap">ミニ地図: 小</button>
+          <button id="btn-cam" type="button" aria-controls="cam-panel" aria-expanded="false">視点</button>
+          <button id="btn-info" type="button" aria-controls="model-info" aria-expanded="false">推定モデル</button>
           <button id="btn-quit" type="button" class="ghost">終了</button>
         </div>
 
-        <div id="minimap" class="minimap hidden" aria-label="ミニ地図">
-          <div id="minimap-map" class="minimap-map"></div>
+        <div id="minimap" class="minimap hidden" role="region" aria-label="ミニ地図">
+          <div id="minimap-map" class="minimap-map" aria-hidden="true"></div>
           <div class="minimap-ui">
             <div class="minimap-view" role="group" aria-label="ミニ地図の表示">
               <button id="mm-view-route" type="button" class="active" aria-pressed="true" title="ルート全体を表示">全体</button>
@@ -185,7 +185,7 @@
             </div>
             <div class="minimap-zoom" role="group" aria-label="ミニ地図の縮尺">
               <button id="mm-zoom-out" type="button" aria-label="縮小">−</button>
-              <span id="mm-zoom-label" class="minimap-zoom-label">z15.2</span>
+              <span id="mm-zoom-label" class="minimap-zoom-label" aria-live="polite">z15.2</span>
               <button id="mm-zoom-in" type="button" aria-label="拡大">＋</button>
             </div>
           </div>
@@ -193,7 +193,7 @@
 
         <div id="model-info" class="panel model-info hidden"></div>
         <div id="cam-panel" class="panel cam-panel hidden">
-          <h3>視点調整（3つまでプリセット保存）</h3>
+          <h3>視点・表示設定（プリセット3つ）</h3>
           <label class="slider"
             ><span>傾き pitch</span
             ><input id="cam-pitch" type="range" min="60" max="89" step="1" /><output
@@ -239,9 +239,9 @@
           </div>
           <div class="seg-row">
             <span>建物</span>
-            <button type="button" data-building="1">通常</button>
-            <button type="button" data-building="0.35">低い</button>
-            <button type="button" data-building="0">なし</button>
+            <button type="button" data-building="1" aria-pressed="true">通常</button>
+            <button type="button" data-building="0.35" aria-pressed="false">低い</button>
+            <button type="button" data-building="0" aria-pressed="false">なし</button>
           </div>
           <div class="presets">
             <div class="preset">
@@ -270,21 +270,21 @@
             <div class="mm-title">ミニ地図（右側）</div>
             <div class="seg-row">
               <span>表示</span>
-              <button type="button" data-mm-mode="small">小さめ</button>
-              <button type="button" data-mm-mode="large">大きめ</button>
-              <button type="button" data-mm-mode="none">なし</button>
+              <button type="button" data-mm-mode="small" aria-pressed="true">小さめ</button>
+              <button type="button" data-mm-mode="large" aria-pressed="false">大きめ</button>
+              <button type="button" data-mm-mode="none" aria-pressed="false">なし</button>
             </div>
             <div class="mm-row">
               <span class="mm-label">小さめ</span>
-              <label>幅<input id="mm-small-w" type="number" min="120" max="700" step="10" /></label>
-              <label>高さ<input id="mm-small-h" type="number" min="90" max="600" step="10" /></label>
-              <label title="追従表示のときの縮尺（8〜21）">縮尺<input id="mm-small-z" type="number" min="8" max="21" step="0.1" /></label>
+              <label title="ピクセル">幅<input id="mm-small-w" type="number" min="120" max="700" step="10" /></label>
+              <label title="ピクセル">高さ<input id="mm-small-h" type="number" min="90" max="600" step="10" /></label>
+              <label title="追従表示のときの縮尺（8〜21）">追従時<input id="mm-small-z" type="number" min="8" max="21" step="0.1" /></label>
             </div>
             <div class="mm-row">
               <span class="mm-label">大きめ</span>
-              <label>幅<input id="mm-large-w" type="number" min="120" max="700" step="10" /></label>
-              <label>高さ<input id="mm-large-h" type="number" min="90" max="600" step="10" /></label>
-              <label title="追従表示のときの縮尺（8〜21）">縮尺<input id="mm-large-z" type="number" min="8" max="21" step="0.1" /></label>
+              <label title="ピクセル">幅<input id="mm-large-w" type="number" min="120" max="700" step="10" /></label>
+              <label title="ピクセル">高さ<input id="mm-large-h" type="number" min="90" max="600" step="10" /></label>
+              <label title="追従表示のときの縮尺（8〜21）">追従時<input id="mm-large-z" type="number" min="8" max="21" step="0.1" /></label>
             </div>
           </div>
         </div>

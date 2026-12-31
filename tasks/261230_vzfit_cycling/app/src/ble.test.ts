@@ -252,6 +252,78 @@ describe('BleCadenceSensor reconnect loop', () => {
     sensor.dispose();
   });
 
+  it('keeps demo fallback available while the bridge is waiting for the sensor', async () => {
+    vi.useFakeTimers();
+    const timers = {
+      localStorage: {
+        getItem: () => null,
+        setItem: () => {},
+      },
+      setTimeout: (fn: () => void, ms: number) => globalThis.setTimeout(fn, ms),
+      clearTimeout: (id: number) => globalThis.clearTimeout(id),
+    };
+    vi.stubGlobal('window', timers);
+    let sensorOk = false;
+    let rpm = 0;
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true, sensor: sensorOk, rpm }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const sensor = new BleCadenceSensor();
+    sensor.enableLocalBridge();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sensor.bridgeWaiting).toBe(true);
+    expect(sensor.usingBridge).toBe(false);
+    expect(sensor.connected).toBe(false);
+    expect(sensor.read()).toBe(0);
+
+    sensorOk = true;
+    rpm = 64;
+    await vi.advanceTimersByTimeAsync(800);
+    expect(sensor.bridgeWaiting).toBe(false);
+    expect(sensor.usingBridge).toBe(true);
+    expect(sensor.connected).toBe(true);
+    expect(sensor.read()).toBe(64);
+
+    sensorOk = false;
+    rpm = 0;
+    await vi.advanceTimersByTimeAsync(800);
+    expect(sensor.bridgeWaiting).toBe(true);
+    expect(sensor.connected).toBe(false);
+    expect(sensor.read()).toBe(0);
+    sensor.dispose();
+  });
+
+  it('re-searches a bridge that starts after the first probe fails', async () => {
+    vi.useFakeTimers();
+    const timers = {
+      localStorage: { getItem: () => null, setItem: () => {} },
+      setTimeout: (fn: () => void, ms: number) => globalThis.setTimeout(fn, ms),
+      clearTimeout: (id: number) => globalThis.clearTimeout(id),
+    };
+    vi.stubGlobal('window', timers);
+    let up = false;
+    const fetchMock = vi.fn(async () => {
+      if (!up) throw new Error('connection refused');
+      return { ok: true, json: async () => ({ ok: true, sensor: true, rpm: 55 }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const sensor = new BleCadenceSensor();
+    sensor.enableLocalBridge();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sensor.usingBridge).toBe(false);
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    up = true;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sensor.usingBridge).toBe(true);
+    expect(sensor.read()).toBe(55);
+    sensor.dispose();
+  });
+
   it('disconnect stops reconnection and returns to idle', async () => {
     const { sensor, device } = setup();
     await sensor.startWait();

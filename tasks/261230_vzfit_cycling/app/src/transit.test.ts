@@ -214,7 +214,7 @@ describe('transit guidance', () => {
     expect(gEnd.nextBus).toBeNull();
     expect(gEnd.nearestBus?.name).toBe('市立大学病院');
     expect(gEnd.nearestBus?.ahead).toBe(false);
-    expect(busGuideText(gEnd)).toContain('最寄りバス停 市立大学病院');
+    expect(busGuideText(gEnd)).toContain('最寄りバス停 市立大学病院 バス停');
     expect(busGuideText(gEnd)).toContain('後方');
 
     const gStart = transitGuidanceAt(along, 0);
