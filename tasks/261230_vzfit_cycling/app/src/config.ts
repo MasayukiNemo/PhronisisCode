@@ -75,6 +75,8 @@ export const CAM_LIMITS = {
 
 /** Free ride (main-road auto tour, pad-optional). */
 export const FREE_RIDE = {
+  /** Free ride starts in manual pedaling; auto-cruise is an optional toggle (Y / C). */
+  autoCruiseDefault: false,
   autoCadenceRpm: 70,
   manualThresholdRpm: 5,
   branchPromptM: 150,

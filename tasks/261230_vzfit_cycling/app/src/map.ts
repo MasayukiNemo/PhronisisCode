@@ -11,6 +11,7 @@ import type { Feature, FeatureCollection, LineString } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAP } from './config';
 import type { RoadFeatureLike } from './free_ride';
+import { fetchRoadTile } from './road_tiles';
 import { haversine, type LonLat, type RouteData } from './route';
 import { SceneryController, type MapMode } from './scenery';
 import { isRideCulledLayer } from './quality';
@@ -505,6 +506,102 @@ export class MapView {
     if (this.locateWarned) return;
     this.locateWarned = true;
     console.warn('[map] 読み込み済みタイルのフィーチャを取得できません', e);
+  }
+
+  private readonly roadTileCache = new Map<string, Promise<RoadFeatureLike[]>>();
+  private roadTileConfig: { template: string; zoom: number } | null = null;
+
+  private async resolveRoadTileConfig(): Promise<{ template: string; zoom: number } | null> {
+    if (this.roadTileConfig) return this.roadTileConfig;
+    const src = this.map.getSource('openmaptiles') as unknown as
+      | { tiles?: unknown; maxzoom?: unknown }
+      | undefined;
+    const tiles = Array.isArray(src?.tiles)
+      ? src.tiles.filter((t): t is string => typeof t === 'string' && t.includes('{z}'))
+      : [];
+    const zoom =
+      typeof src?.maxzoom === 'number' && Number.isFinite(src.maxzoom)
+        ? Math.max(0, Math.min(16, Math.floor(src.maxzoom)))
+        : 14;
+    if (tiles[0]) {
+      this.roadTileConfig = { template: tiles[0], zoom };
+      return this.roadTileConfig;
+    }
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const res = await fetch('https://tiles.openfreemap.org/planet', {
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const meta = (await res.json()) as { tiles?: unknown; maxzoom?: unknown };
+          const arr = Array.isArray(meta.tiles)
+            ? meta.tiles.filter((t): t is string => typeof t === 'string' && t.includes('{z}'))
+            : [];
+          if (arr[0]) {
+            const z =
+              typeof meta.maxzoom === 'number' && Number.isFinite(meta.maxzoom)
+                ? Math.max(0, Math.min(16, Math.floor(meta.maxzoom)))
+                : 14;
+            this.roadTileConfig = { template: arr[0], zoom: z };
+            return this.roadTileConfig;
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      /* fall through */
+    }
+    return null;
+  }
+
+  /**
+   * Fetch the z14 main-road tiles in a ring around a point via the same OpenFreeMap URL/SW
+   * cache, independent of the current map viewport. Cached per tile; failed tiles retry later.
+   */
+  async prefetchMainRoadTilesAround(
+    lon: number,
+    lat: number,
+    radius = 1,
+  ): Promise<RoadFeatureLike[]> {
+    if (!this.styleReady) return [];
+    const cfg = await this.resolveRoadTileConfig();
+    if (!cfg) return [];
+    const z = cfg.zoom;
+    const n = 2 ** z;
+    const fx = ((lon + 180) / 360) * n;
+    const rad = (lat * Math.PI) / 180;
+    const fy =
+      ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n;
+    if (!Number.isFinite(fx) || !Number.isFinite(fy)) return [];
+    const x0 = Math.floor(fx);
+    const y0 = Math.floor(fy);
+    const r = Math.max(0, Math.min(2, Math.floor(radius)));
+    const tasks: Array<Promise<RoadFeatureLike[]>> = [];
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const x = ((x0 + dx) % n + n) % n;
+        const y = y0 + dy;
+        if (y < 0 || y >= n) continue;
+        const key = `${z}/${x}/${y}`;
+        let task = this.roadTileCache.get(key);
+        if (!task) {
+          task = fetchRoadTile(cfg.template, z, x, y).catch(() => {
+            this.roadTileCache.delete(key);
+            return [];
+          });
+          this.roadTileCache.set(key, task);
+        }
+        tasks.push(task);
+      }
+    }
+    try {
+      return (await Promise.all(tasks)).flat();
+    } catch {
+      return [];
+    }
   }
 
   /** Hide style layers that do not contribute to the street-level ride view (labels, tunnels, etc.). */

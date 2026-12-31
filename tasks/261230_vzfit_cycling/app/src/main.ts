@@ -252,8 +252,9 @@ let currentAbort: AbortController | null = null;
 let freeMode = false;
 let freePaused = false;
 let freeRider: FreeRider | null = null;
-let freeCruiseEnabled = true;
+let freeCruiseEnabled: boolean = FREE_RIDE.autoCruiseDefault;
 let freeCadenceMode: ReturnType<typeof resolveFreeCadence>['mode'] = 'off';
+let freeLastTileFetchAt = 0;
 let freePadMemory = createPadControlMemory();
 let freePadBrake = false;
 let freeKeyBrake = false;
@@ -873,7 +874,7 @@ function freeModeLabel(): string {
     case 'brake':
       return '休憩';
     default:
-      return '停止';
+      return '手動';
   }
 }
 
@@ -906,15 +907,17 @@ function freeDemoHint(now: number): string {
     return `フリー走行｜← → 分岐｜${freePadHasStandard ? 'Start 一時停止' : 'Space 一時停止'}`;
   }
   if (!freeCruiseEnabled) {
-    return `手動走行｜C でクルーズ｜${freePadHasStandard ? 'Y クルーズ / B ブレーキ / Start 一時停止' : 'Space 一時停止'}`;
+    return freePadHasStandard
+      ? '↑ / A でペダル｜← → 分岐｜Y オートクルーズ｜Start 一時停止'
+      : '↑ / A でペダル｜← → 分岐｜C オートクルーズ｜Space 一時停止';
   }
   if (freePadHasStandard) {
-    return 'クルーズ中｜← → 分岐｜Y クルーズ｜B ブレーキ｜Start 一時停止';
+    return 'オートクルーズ中｜← → 分岐｜Y 切替｜B ブレーキ｜Start 一時停止';
   }
   if (freePadHasPad) {
-    return 'クルーズ中｜← → 分岐｜パッドはキーボード操作で代替';
+    return 'オートクルーズ中｜← → 分岐｜パッドはキーボード操作で代替';
   }
-  return 'クルーズ中｜← → 分岐｜C クルーズ｜Space 一時停止';
+  return 'オートクルーズ中｜← → 分岐｜C 切替｜Space 一時停止';
 }
 
 function refreshFreeRouteViews(replan: boolean): void {
@@ -944,6 +947,21 @@ function tickFreeRide(now: number): void {
   if (freeLastGraphSyncAt === 0 || now - freeLastGraphSyncAt >= 500) {
     freeLastGraphSyncAt = now;
     freeRider.addRoadFeatures(mapView.queryMainRoads());
+  }
+  if (now - freeLastTileFetchAt >= 1000) {
+    freeLastTileFetchAt = now;
+    const pos = engine.position();
+    const riderRef = freeRider;
+    void mapView
+      .prefetchMainRoadTilesAround(pos.lon, pos.lat, 1)
+      .then((features) => {
+        if (freeMode && freeRider === riderRef && features.length > 0) {
+          riderRef.addRoadFeatures(features);
+        }
+      })
+      .catch(() => {
+        /* wait-tiles hint handles network errors */
+      });
   }
   const res = freeRider.extendIfNeeded(engine.s, FREE_RIDE.planAheadM);
   if (res.extended) {
@@ -1379,6 +1397,7 @@ function startRide(): void {
   freePaused = false;
   freeRider = null;
   freePrevSetup = null;
+  freeLastTileFetchAt = 0;
   lastRideWasFree = false;
   freeWaitSince = 0;
   freeWaitHint = '';
@@ -1473,6 +1492,17 @@ function startFreeRide(): void {
           ready = true;
           break;
         }
+        const fetched = await mapView.prefetchMainRoadTilesAround(
+          startPoint.lon,
+          startPoint.lat,
+          i === 0 ? 0 : 1,
+        );
+        if (requestId !== freeStartToken) return;
+        rider.addRoadFeatures(fetched);
+        if (rider.start(FREE_RIDE.planAheadM, 60)) {
+          ready = true;
+          break;
+        }
         await new Promise<void>((resolve) => setTimeout(resolve, 200));
       }
       if (requestId !== freeStartToken) return;
@@ -1489,14 +1519,15 @@ function startFreeRide(): void {
       freeRider = rider;
       freeMode = true;
       freePaused = false;
-      freeCruiseEnabled = true;
+      freeCruiseEnabled = FREE_RIDE.autoCruiseDefault;
+      freeLastTileFetchAt = 0;
       freePadMemory = createPadControlMemory();
       freePadBrake = false;
       freeKeyBrake = false;
       freePadHasStandard = false;
       freePadHasPad = false;
       freeLastPadPoll = -Infinity;
-      freeCadenceMode = sensor.connected ? 'sensor' : 'cruise';
+      freeCadenceMode = sensor.connected ? 'sensor' : 'off';
       freeWaitSince = 0;
       freeWaitHint = '';
       freeHintText = '';
@@ -1516,6 +1547,16 @@ function startFreeRide(): void {
       els.bleWait.classList.add('hidden');
       syncPanelAria();
       beginFreeRideScreen(r);
+      void mapView
+        .prefetchMainRoadTilesAround(startPoint.lon, startPoint.lat, 1)
+        .then((features) => {
+          if (freeMode && freeRider === rider && features.length > 0) {
+            rider.addRoadFeatures(features);
+          }
+        })
+        .catch(() => {
+          /* retry happens from tickFreeRide */
+        });
     } finally {
       if (requestId === freeStartToken) {
         freeStarting = false;
@@ -1619,7 +1660,7 @@ function toggleFreeCruise(): void {
     return;
   }
   freeCruiseEnabled = !freeCruiseEnabled;
-  setFreeHint(freeCruiseEnabled ? 'クルーズON' : 'クルーズOFF（手動）', 1800);
+  setFreeHint(freeCruiseEnabled ? 'オートクルーズON' : 'オートクルーズOFF（手動）', 1800);
   updateRideSourceDisplay();
 }
 
@@ -2016,6 +2057,7 @@ function finishFreeRide(): void {
   freeCadenceMode = 'off';
   freeKeyBrake = false;
   freePadBrake = false;
+  freeLastTileFetchAt = 0;
   els.btnQuickSave.classList.remove('hidden');
   els.sbProgress.style.display = '';
   els.hudRemLabel.textContent = '残り';
@@ -2055,6 +2097,7 @@ function backToSetup(): void {
     freeCadenceMode = 'off';
     freeKeyBrake = false;
     freePadBrake = false;
+    freeLastTileFetchAt = 0;
     const prev = freePrevSetup;
     freePrevSetup = null;
     route = prev?.route ?? null;
@@ -2262,8 +2305,11 @@ function updateRideSourceDisplay(): void {
     } else if (freeCadenceMode === 'brake') {
       els.rideSource.textContent = 'フリー走行・ブレーキ';
       els.rideSource.dataset.state = 'idle';
+    } else if (freeCadenceMode === 'off') {
+      els.rideSource.textContent = 'フリー走行・手動（クルーズOFF）';
+      els.rideSource.dataset.state = 'idle';
     } else {
-      els.rideSource.textContent = 'フリー走行・停止';
+      els.rideSource.textContent = 'フリー走行・手動';
       els.rideSource.dataset.state = 'idle';
     }
     return;

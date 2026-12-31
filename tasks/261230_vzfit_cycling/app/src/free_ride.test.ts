@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FREE_RIDE } from './config';
 import {
   FreeRider,
@@ -9,6 +9,7 @@ import {
   type RoadFeatureLike,
 } from './free_ride';
 import { bearingDeg } from './route';
+import { decodeRoadTile, fetchRoadTile, roadTileUrl } from './road_tiles';
 
 const LAT0 = 35.12;
 const LON0 = 136.94;
@@ -73,6 +74,44 @@ function fakePad(options: {
     buttons,
   } as unknown as Gamepad;
 }
+
+describe('road tile prefetch helpers', () => {
+  it('substitutes z/x/y into the tile template', () => {
+    expect(
+      roadTileUrl('https://tiles.example/planet/{z}/{x}/{y}.pbf', 14, 14424, 6482),
+    ).toBe('https://tiles.example/planet/14/14424/6482.pbf');
+  });
+
+  it('returns no features for empty or malformed tile data', () => {
+    expect(decodeRoadTile(new Uint8Array(), 14, 1, 1)).toEqual([]);
+    expect(decodeRoadTile(new Uint8Array([0xff, 0xff, 0xff]), 14, 1, 1)).toEqual([]);
+  });
+
+  it('rejects HTTP errors and malformed bodies so failed tiles are not cached forever', async () => {
+    try {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ({ ok: false, status: 503 }) as Response),
+      );
+      await expect(
+        fetchRoadTile('https://tiles.example/{z}/{x}/{y}.pbf', 14, 1, 1),
+      ).rejects.toThrow('503');
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ({
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => new Uint8Array([0xff, 0xff]).buffer,
+        }) as unknown as Response),
+      );
+      await expect(
+        fetchRoadTile('https://tiles.example/{z}/{x}/{y}.pbf', 14, 1, 1),
+      ).rejects.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe('MainRoadGraph filtering and construction', () => {
   it('keeps only major-road line classes and filters access/bicycle/ramp/polygons', () => {
@@ -306,6 +345,7 @@ describe('FreeRider route planning and branch replanning', () => {
 
 describe('Free ride cadence and pad controls', () => {
   it('resolves cruise, manual override, brake, off and sensor priority', () => {
+    expect(FREE_RIDE.autoCruiseDefault).toBe(false);
     expect(
       resolveFreeCadence({ rawRpm: 0, sensorConnected: false, cruiseEnabled: true, brake: false }),
     ).toEqual({ cadence: FREE_RIDE.autoCadenceRpm, mode: 'cruise' });
