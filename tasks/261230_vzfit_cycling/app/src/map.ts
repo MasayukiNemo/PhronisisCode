@@ -10,7 +10,7 @@ import {
 import type { Feature, FeatureCollection, LineString } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAP } from './config';
-import type { LonLat, RouteData } from './route';
+import { haversine, type LonLat, type RouteData } from './route';
 import { SceneryController, type MapMode } from './scenery';
 import { isRideCulledLayer } from './quality';
 import {
@@ -62,10 +62,12 @@ export class MapView {
   private mode: MapMode;
   private readonly scenery: SceneryController;
   private locateWarned = false;
-  /** Cached named features from loaded tiles; refreshed only when new OpenMapTiles data arrives. */
+  /** Cached named features from loaded tiles; refreshed only after moving far enough to need new tiles. */
   private cachedRoads: NamedRoad[] = [];
   private cachedPlaces: NamedPlace[] = [];
   private featuresDirty = true;
+  private cacheCenter: LonLat | null = null;
+  private static readonly CACHE_REFRESH_M = 250;
   /** Layer visibilities saved when ride-only layer culling was applied. */
   private rideHiddenLayers: Array<{ id: string; visibility: 'visible' | 'none' }> = [];
   private rideLayersHidden = false;
@@ -200,8 +202,15 @@ export class MapView {
     this.map.setPixelRatio(ratio);
   }
 
-  private ensureFeatureCaches(): void {
-    if (!this.featuresDirty) return;
+  private ensureFeatureCaches(lon: number, lat: number): void {
+    // `sourcedata` fires repeatedly during a ride, and querySourceFeatures() clones every
+    // loaded feature (~8ms per layer). Only rebuild when the cache is empty or the rider
+    // has moved far enough that new z14 tiles around them are relevant.
+    const empty = this.cachedRoads.length === 0 || this.cachedPlaces.length === 0;
+    const moved =
+      !this.cacheCenter ||
+      haversine(this.cacheCenter.lon, this.cacheCenter.lat, lon, lat) >= MapView.CACHE_REFRESH_M;
+    if (!this.featuresDirty || (!empty && !moved)) return;
     try {
       this.cachedRoads = roadsFromFeatures(
         this.map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation_name' }),
@@ -210,6 +219,7 @@ export class MapView {
         this.map.querySourceFeatures('openmaptiles', { sourceLayer: 'place' }),
       );
       this.featuresDirty = false;
+      this.cacheCenter = { lon, lat };
     } catch (e) {
       this.warnLocateOnce(e);
     }
@@ -217,7 +227,7 @@ export class MapView {
 
   /** Nearest named road / area from the currently loaded vector tiles (no extra network requests). */
   locate(lon: number, lat: number): LocationInfo {
-    this.ensureFeatureCaches();
+    this.ensureFeatureCaches(lon, lat);
     return {
       road: nearestRoadName(this.cachedRoads, lon, lat),
       area: nearestAreaName(this.cachedPlaces, lon, lat),
@@ -226,7 +236,7 @@ export class MapView {
 
   /** Nearest named road only (used for turn guidance). */
   locateRoad(lon: number, lat: number): string | null {
-    this.ensureFeatureCaches();
+    this.ensureFeatureCaches(lon, lat);
     return nearestRoadName(this.cachedRoads, lon, lat);
   }
 
