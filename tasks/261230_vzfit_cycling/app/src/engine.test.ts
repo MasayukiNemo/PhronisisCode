@@ -127,6 +127,14 @@ describe('RideEngine', () => {
     expect(e.s).toBeCloseTo(route.total, 6);
     expect(e.finished).toBe(false);
     expect(e.v).toBe(0);
+    // While parked at the end waiting for the next extension, keep time/cadence stats frozen.
+    const elapsed = e.elapsed;
+    const cadenceSum = e.snapshot().cadenceSum;
+    const avgCadence = e.averageCadence;
+    for (let i = 0; i < 300; i++) e.update(MODEL.stepSec, 90);
+    expect(e.elapsed).toBeCloseTo(elapsed, 6);
+    expect(e.snapshot().cadenceSum).toBeCloseTo(cadenceSum, 6);
+    expect(e.averageCadence).toBeCloseTo(avgCadence, 6);
   });
 
   it('reuses the sampled position while s is unchanged and refreshes it after moving/reset', () => {

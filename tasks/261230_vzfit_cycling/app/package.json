@@ -1,5 +1,5 @@
 {
-  "name": "vzfit-cycling-skeleton",
+  "name": "vzfit-cycling",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -14,9 +14,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@mapbox/vector-tile": "^3.0.0",
+    "@mapbox/vector-tile": "3.0.0",
     "maplibre-gl": "6.23.1",
-    "pbf": "^5.2.1"
+    "pbf": "5.2.1"
   },
   "devDependencies": {
     "@types/web-bluetooth": "^0.0.22",

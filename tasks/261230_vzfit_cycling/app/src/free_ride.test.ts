@@ -4,12 +4,19 @@ import {
   FreeRider,
   MainRoadGraph,
   createPadControlMemory,
+  freeHintText,
   readFreePad,
   resolveFreeCadence,
   type RoadFeatureLike,
 } from './free_ride';
 import { bearingDeg } from './route';
-import { decodeRoadTile, fetchRoadTile, roadTileUrl } from './road_tiles';
+import {
+  decodeRoadTile,
+  fetchRoadTile,
+  isVectorTileContentType,
+  roadTileUrl,
+  RoadTileHttpError,
+} from './road_tiles';
 
 const LAT0 = 35.12;
 const LON0 = 136.94;
@@ -107,6 +114,58 @@ describe('road tile prefetch helpers', () => {
       await expect(
         fetchRoadTile('https://tiles.example/{z}/{x}/{y}.pbf', 14, 1, 1),
       ).rejects.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('detects vector-tile vs captive-portal content types', () => {
+    expect(isVectorTileContentType('application/vnd.mapbox-vector-tile')).toBe(true);
+    expect(isVectorTileContentType('application/x-protobuf; charset=binary')).toBe(true);
+    expect(isVectorTileContentType(null)).toBe(true);
+    expect(isVectorTileContentType('text/html; charset=utf-8')).toBe(false);
+    expect(isVectorTileContentType('application/json')).toBe(false);
+  });
+
+  it('rejects HTML/empty HTTP 200 responses and preserves Retry-After on 429', async () => {
+    try {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ({
+          ok: true,
+          status: 200,
+          headers: { get: () => 'text/html' },
+          arrayBuffer: async () => new Uint8Array([60, 104, 116, 109, 108, 62]).buffer,
+        }) as unknown as Response),
+      );
+      await expect(
+        fetchRoadTile('https://tiles.example/{z}/{x}/{y}.pbf', 14, 1, 1),
+      ).rejects.toThrow('content-type');
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ({
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/vnd.mapbox-vector-tile' },
+          arrayBuffer: async () => new ArrayBuffer(0),
+        }) as unknown as Response),
+      );
+      await expect(
+        fetchRoadTile('https://tiles.example/{z}/{x}/{y}.pbf', 14, 1, 1),
+      ).rejects.toThrow('empty body');
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ({
+          ok: false,
+          status: 429,
+          headers: { get: (name: string) => (name === 'retry-after' ? '7' : null) },
+        }) as unknown as Response),
+      );
+      await expect(
+        fetchRoadTile('https://tiles.example/{z}/{x}/{y}.pbf', 14, 1, 1),
+      ).rejects.toMatchObject({ status: 429, retryAfterMs: 7000 } as Partial<RoadTileHttpError>);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -340,6 +399,133 @@ describe('FreeRider route planning and branch replanning', () => {
     expect(branchPrompts).toBe(0);
     expect(route.total).toBeGreaterThan(s);
     expect(route.points.length).toBeGreaterThan(20);
+  });
+
+  it('treats a fetched but road-empty tile as loaded so the rider turns back instead of waiting forever', () => {
+    const lat = 1;
+    const a: [number, number] = [0.0002, lat];
+    const b: [number, number] = [0.0001, lat];
+    const c: [number, number] = [-0.0001, lat];
+    const tileA = tileFor(a[0], a[1]);
+    const tileC = tileFor(c[0], c[1]);
+    expect(tileC.x).not.toBe(tileA.x);
+    const rider = new FreeRider({ lon: a[0], lat: a[1] });
+    rider.addRoadFeatures([line([a, b], { class: 'primary' }, { tile: tileA })]);
+    expect(rider.start()).toBe(true);
+    const waiting = rider.extendIfNeeded(0, 500);
+    expect(waiting.status).toBe('waiting-tiles');
+    // The neighboring tile was fetched successfully but has zero major roads.
+    rider.addRoadFeatures([], [tileC]);
+    expect(rider.graph.hasTile(tileC.z, tileC.x, tileC.y)).toBe(true);
+    const resumed = rider.extendIfNeeded(0, 500);
+    expect(resumed.extended).toBe(true);
+    expect(resumed.usedUturn).toBe(true);
+    expect(resumed.status).not.toBe('waiting-tiles');
+  });
+
+  it('resumes after uturn-limit when a new road is added at the dead end', () => {
+    const rider = new FreeRider({ lon: xy(0, 0)[0], lat: xy(0, 0)[1] });
+    rider.addRoadFeatures([line([xy(0, 0), xy(100, 0), xy(200, 0)], { class: 'primary' })]);
+    expect(rider.start()).toBe(true);
+    const first = rider.extendIfNeeded(0, 5000);
+    expect(first.status).toBe('uturn-limit');
+    const totalAfterCap = rider.route!.total;
+    // A new tile arrives with a road extending from the eastern dead end.
+    rider.addRoadFeatures([line([xy(200, 0), xy(300, 0)], { class: 'primary' })]);
+    const resumed = rider.extendIfNeeded(0, 5000);
+    expect(resumed.extended).toBe(true);
+    expect(resumed.edgesAdded).toBeGreaterThan(0);
+    expect(rider.route!.total).toBeGreaterThan(totalAfterCap);
+  });
+
+  it('fires uturn-limit instead of looping forever among several dead-end branches', () => {
+    const rider = new FreeRider({ lon: xy(-200, 0)[0], lat: xy(-200, 0)[1] });
+    rider.addRoadFeatures([
+      line([xy(-200, 0), xy(0, 0)], { class: 'primary' }),
+      line([xy(0, 0), xy(200, 0)], { class: 'primary' }),
+      line([xy(0, 0), xy(0, 200)], { class: 'primary' }),
+    ]);
+    expect(rider.start(100, 0)).toBe(true);
+    const res = rider.extendIfNeeded(0, 1e9);
+    expect(res.status).toBe('uturn-limit');
+    expect(res.extended).toBe(true);
+    expect(res.usedUturn).toBe(true);
+    expect(rider.route!.total).toBeLessThan(5000);
+    const again = rider.extendIfNeeded(0, 1e9);
+    expect(again.extended).toBe(false);
+    expect(again.status).toBe('uturn-limit');
+  });
+
+  it('handles oneway=-1 and its string form as reverse-only', () => {
+    const g = new MainRoadGraph();
+    g.addFeatures([
+      line([xy(0, 0), xy(100, 0)], { class: 'primary', oneway: '-1' }),
+      line([xy(100, 0), xy(200, 0)], { class: 'primary', oneway: 1 }),
+    ]);
+    const west = g.nearestNode(xy(0, 0)[0], xy(0, 0)[1])!;
+    const mid = g.nearestNode(xy(100, 0)[0], xy(100, 0)[1])!;
+    const east = g.nearestNode(xy(200, 0)[0], xy(200, 0)[1])!;
+    expect(g.chooseForward(west, null, null, 'auto')).toBeNull();
+    const midToWest = g.node(mid).edges.find((e) => e.to === west);
+    expect(midToWest?.restricted).toBe(false);
+    expect(g.chooseForward(mid, west, 90, 'auto')?.to).toBe(east);
+    expect(g.uturnEdge(west, mid)?.restricted).toBe(true);
+    expect(g.uturnEdge(east, mid)?.restricted).toBe(true);
+  });
+});
+
+describe('Free ride hint formatting', () => {
+  const base = {
+    paused: false,
+    flashText: '',
+    branch: null,
+    waitHint: '',
+    waitVisible: false,
+    sensorConnected: false,
+    hasStandardPad: false,
+    hasPad: false,
+    cruiseEnabled: false,
+  };
+
+  it('shows keyboard fallback controls for a non-standard pad even while cruise is ON', () => {
+    const text = freeHintText({ ...base, hasPad: true, cruiseEnabled: true });
+    expect(text).toContain('オートクルーズ中');
+    expect(text).toContain('C 切替');
+    expect(text).toContain('Space 一時停止');
+  });
+
+  it('keeps operation hints while waitHint is not yet relevant, and shows it when stopped', () => {
+    expect(freeHintText({ ...base, waitHint: '地図データを読み込み中…', waitVisible: false })).toContain(
+      '↑ でペダル',
+    );
+    expect(
+      freeHintText({ ...base, waitHint: '地図データを読み込み中…', waitVisible: true }),
+    ).toBe('地図データを読み込み中…');
+  });
+
+  it('formats branch prompts with keyboard and pad hints', () => {
+    const branch = {
+      distanceM: 80,
+      preference: 'left',
+      auto: { direction: 'straight' },
+      left: {},
+      right: {},
+    } as never;
+    const selected = freeHintText({ ...base, branch });
+    expect(selected).toContain('左へ（選択中）');
+    expect(selected).toContain('↓ / X でおまかせ');
+    const auto = freeHintText({
+      ...base,
+      branch: {
+        distanceM: 80,
+        preference: 'auto',
+        auto: { direction: 'right' },
+        left: {},
+        right: {},
+      } as never,
+    });
+    expect(auto).toContain('おまかせ（右へ）');
+    expect(auto).toContain('← 左 / → 右');
   });
 });
 

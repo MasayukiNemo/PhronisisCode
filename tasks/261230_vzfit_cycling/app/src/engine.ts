@@ -34,6 +34,7 @@ export class RideEngine {
   /** Cached position for the current s so repeated per-frame callers reuse one sample. */
   private cachedPos: RoutePoint | null = null;
   private cachedPosS = -1;
+  private cachedPosRevision = -1;
 
   constructor(route: RouteData, developmentM: number = DEVELOPMENT.defaultM) {
     this.route = route;
@@ -53,6 +54,7 @@ export class RideEngine {
     this.cadenceSum = 0;
     this.cachedPos = null;
     this.cachedPosS = -1;
+    this.cachedPosRevision = -1;
     this.grade = gradeAt(this.route, 0, MODEL.gradeWindowM, MODEL.gradeClamp, this.hasElevation);
   }
 
@@ -76,10 +78,17 @@ export class RideEngine {
     if (this.cadence < 1 && v < MODEL.stopSpeedMps) v = 0;
     this.v = v;
 
+    const prevS = this.s;
     this.s = Math.min(this.route.total, this.s + v * dt);
-    this.elapsed += dt;
-    this.maxV = Math.max(this.maxV, v);
-    this.cadenceSum += this.cadence * dt;
+    const parkedOpenEnded =
+      this.route.openEnded === true &&
+      prevS >= this.route.total - 1e-6 &&
+      this.s >= this.route.total - 1e-6;
+    if (!parkedOpenEnded) {
+      this.elapsed += dt;
+      this.maxV = Math.max(this.maxV, v);
+      this.cadenceSum += this.cadence * dt;
+    }
     if (this.s >= this.route.total - 1e-6) {
       this.s = this.route.total;
       if (this.route.openEnded) {
@@ -132,12 +141,17 @@ export class RideEngine {
     this.finished = false;
     this.cachedPos = null;
     this.cachedPosS = -1;
+    this.cachedPosRevision = -1;
   }
 
   /** Cached per s while stopped/same frame: callers must treat the returned object as read-only. */
   position(): RoutePoint {
-    if (this.cachedPos && this.cachedPosS === this.s) return this.cachedPos;
+    const revision = this.route.revision ?? 0;
+    if (this.cachedPos && this.cachedPosS === this.s && this.cachedPosRevision === revision) {
+      return this.cachedPos;
+    }
     this.cachedPosS = this.s;
+    this.cachedPosRevision = revision;
     this.cachedPos = pointAt(this.route, this.s);
     return this.cachedPos;
   }

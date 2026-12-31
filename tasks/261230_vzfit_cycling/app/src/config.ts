@@ -83,6 +83,23 @@ export const FREE_RIDE = {
   branchLockM: 15,
   planAheadM: 500,
   extendBelowM: 380,
+  /** Overall deadline for entering free ride (tile/style wait + start snap). */
+  startDeadlineMs: 12000,
+  /** Minimum planned initial route; shorter spurs retry as tiles arrive. */
+  minStartRouteM: 60,
+  /** Wait hint replaces the guide/operation hint only near the route end or while stopped. */
+  waitHintNearM: 35,
+  waitHintSpeedMps: 0.5,
+  /** Display/minimap/profile window around the rider (metres). */
+  displayBeforeM: 150,
+  displayAfterM: 900,
+  miniRefreshM: 100,
+  /** Tile prefetch concurrency / cache / retry policy. */
+  tileConcurrency: 4,
+  tileCacheMaxEntries: 64,
+  tileBackoffBaseMs: 1000,
+  tileBackoffMaxMs: 30000,
+  tileFetchTimeoutMs: 6000,
   startSnapM: 300,
   nodeSnapM: 2.5,
   exactSnapM: 0.5,

@@ -33,6 +33,9 @@ function pointClose(a: LonLat, b: LonLat): boolean {
 
 export function toHistoryEntry(input: HistoryInput, now = Date.now()): HistoryEntry {
   const { route, start, end } = input;
+  if (route.openEnded || route.source === 'free') {
+    throw new Error('フリー走行は履歴に保存できません');
+  }
   if (route.points.length > HISTORY_MAX_POINTS) {
     throw new Error('履歴に保存できる点数を超えています');
   }

@@ -30,10 +30,10 @@
             <button id="btn-clear" type="button" class="ghost">クリア</button>
           </div>
           <div class="row">
-            <button id="btn-free-ride" type="button" class="primary">フリー走行（おまかせ）</button>
+            <button id="btn-free-ride" type="button" class="primary">フリー走行</button>
           </div>
           <p class="tiny">
-            終点なしで大通りを自動走行。分岐は ← → / パッド左スティックで選べます（↑ / A でペダル、オートクルーズは C / Y で切替）
+            終点なしで大通りを自動案内。↑ / A でペダル（漕がなければ止まります）、← → で分岐、C / Y でオートクルーズ（既定OFF）。キーボードまたはゲームパッドで操作（タッチのみでは漕げません）
           </p>
           <div class="row quick-row">
             <button id="btn-quick-load" type="button">クイック読込</button>
@@ -319,21 +319,25 @@
         <div class="profile-wrap">
           <svg id="profile" class="profile" aria-label="標高プロファイル"></svg>
         </div>
-        <div id="demo-hint" class="demo-hint" aria-live="polite">↑ / パッドA を一定リズムでタップ、または長押しでペダル回転（離すと惰性で減速）</div>
+        <div id="demo-hint" class="demo-hint" aria-live="off">↑ / パッドA を一定リズムでタップ、または長押しでペダル回転（離すと惰性で減速）</div>
+        <div id="free-pause-backdrop" class="free-pause-backdrop hidden" aria-hidden="true"></div>
         <div
           id="free-pause"
           class="panel free-pause hidden"
           role="dialog"
           aria-modal="true"
           aria-labelledby="free-pause-title"
+          aria-describedby="free-pause-desc"
         >
           <h3 id="free-pause-title">一時停止</h3>
-          <p class="sub">一時停止中です。再開すると続きから走ります。</p>
+          <p id="free-pause-desc" class="sub">一時停止中です。再開すると続きから走ります。</p>
           <div class="free-pause-grid">
             <span>パッド</span>
             <span>A=ペダル / 左スティック・十字左右=分岐 / X=おまかせ / Y=オートクルーズ / B=ブレーキ / Start=一時停止</span>
             <span>キーボード</span>
-            <span>↑=ペダル / ← →=分岐 / ↓=おまかせ / C=オートクルーズ / B=ブレーキ / Space=一時停止</span>
+            <span>↑=ペダル / ← →=分岐 / ↓=おまかせ / C=オートクルーズ / B=ブレーキ / Space・Esc=一時停止</span>
+            <span>オートクルーズ</span>
+            <span><b id="free-pause-cruise">OFF（手動）</b> <button id="btn-free-cruise" type="button" class="ghost">切替</button></span>
           </div>
           <p class="tiny">
             フリー走行は履歴・クイック保存に残りません。オートクルーズは既定OFF（Y / Cで切替）。分岐を選ばない場合は大通り優先のおまかせで進みます。
@@ -347,14 +351,14 @@
 
       <section id="screen-result" class="screen hidden">
         <div class="panel result">
-          <h2 id="res-title">ゴール</h2>
+          <h2 id="res-title" tabindex="-1">ゴール</h2>
           <div class="result-grid">
             <div><label>距離</label><b id="res-dist">0.00</b><span>km</span></div>
             <div><label>時間</label><b id="res-time">00:00</b></div>
             <div><label>平均速度</label><b id="res-avg">0.0</b><span>km/h</span></div>
             <div><label>最高速度</label><b id="res-max">0.0</b><span>km/h</span></div>
             <div><label>平均ケイデンス</label><b id="res-cad">0</b><span>rpm</span></div>
-            <div><label>獲得標高</label><b id="res-ascent">0</b><span>m</span></div>
+            <div><label id="res-ascent-label">獲得標高</label><b id="res-ascent">0</b><span>m</span></div>
           </div>
           <p class="tiny">
             速度・パワー・距離はケイデンスと仮定モデルからの推定値です（実測はケイデンスと時間のみ）

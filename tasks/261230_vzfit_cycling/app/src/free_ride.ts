@@ -15,6 +15,12 @@ import {
   type TrackPoint,
 } from './route';
 
+export interface RoadTileRef {
+  z: number;
+  x: number;
+  y: number;
+}
+
 export type RoadFeatureLike = {
   id?: string | number;
   geometry?: { type?: string; coordinates?: unknown } | null;
@@ -214,6 +220,33 @@ export class MainRoadGraph {
     return n;
   }
 
+  private markTile(tile: RoadTileRef): void {
+    let set = this.tilesByZoom.get(tile.z);
+    if (!set) {
+      set = new Set<string>();
+      this.tilesByZoom.set(tile.z, set);
+    }
+    set.add(`${tile.x}/${tile.y}`);
+  }
+
+  /** Mark fetched tiles as loaded even when they contain no major roads. */
+  markTilesLoaded(tiles: readonly RoadTileRef[]): void {
+    for (const tile of tiles) {
+      if (
+        tile &&
+        Number.isFinite(tile.z) &&
+        Number.isFinite(tile.x) &&
+        Number.isFinite(tile.y)
+      ) {
+        this.markTile({ z: tile.z, x: tile.x, y: tile.y });
+      }
+    }
+  }
+
+  hasTile(z: number, x: number, y: number): boolean {
+    return this.tilesByZoom.get(z)?.has(`${x}/${y}`) ?? false;
+  }
+
   addFeatures(features: readonly RoadFeatureLike[]): number {
     let added = 0;
     for (const f of features) {
@@ -225,12 +258,7 @@ export class MainRoadGraph {
         typeof tile.x === 'number' &&
         typeof tile.y === 'number'
       ) {
-        let set = this.tilesByZoom.get(tile.z);
-        if (!set) {
-          set = new Set<string>();
-          this.tilesByZoom.set(tile.z, set);
-        }
-        set.add(`${tile.x}/${tile.y}`);
+        this.markTile({ z: tile.z, x: tile.x, y: tile.y });
       }
       const sig = featureSignature(f);
       if (this.processed.has(sig)) continue;
@@ -518,11 +546,19 @@ export class MainRoadGraph {
   }
 }
 
+function segmentKey(a: number, b: number): string {
+  return a < b ? `${a}:${b}` : `${b}:${a}`;
+}
+
 export class FreeRider {
   readonly graph = new MainRoadGraph();
   private routeData: RouteData | null = null;
   private pathEdges: PlannedEdge[] = [];
   private readonly choiceByNode = new Map<number, BranchDirection>();
+  /** Undirected road segments already present in the planned/ridden path. */
+  private readonly traversedSegments = new Set<string>();
+  /** Explicit tile fetches already merged into the graph (avoids re-processing 9 tiles/sec). */
+  private readonly processedTileKeys = new Set<string>();
   private uturnStreak = 0;
 
   constructor(
@@ -538,8 +574,31 @@ export class FreeRider {
     return this.pathEdges;
   }
 
-  addRoadFeatures(features: readonly RoadFeatureLike[]): number {
-    return this.graph.addFeatures(features);
+  addRoadFeatures(
+    features: readonly RoadFeatureLike[],
+    loadedTiles: readonly RoadTileRef[] = [],
+  ): number {
+    this.graph.markTilesLoaded(loadedTiles);
+    const fresh: RoadFeatureLike[] = [];
+    const newTileKeys = new Set<string>();
+    for (const f of features) {
+      const tile = f?.tile;
+      if (
+        tile &&
+        typeof tile.z === 'number' &&
+        typeof tile.x === 'number' &&
+        typeof tile.y === 'number'
+      ) {
+        const key = `${tile.z}/${tile.x}/${tile.y}`;
+        if (this.processedTileKeys.has(key)) continue;
+        newTileKeys.add(key);
+      }
+      fresh.push(f);
+    }
+    const added = this.graph.addFeatures(fresh);
+    for (const key of newTileKeys) this.processedTileKeys.add(key);
+    if (added > 0) this.uturnStreak = 0;
+    return added;
   }
 
   /** Build the initial open-ended route from the nearest major-road node. */
@@ -582,18 +641,26 @@ export class FreeRider {
     route.openEnded = true;
     route.elevationFetched = false;
     this.routeData = route;
-    this.pathEdges = edges.map((item, index) => ({
-      edge: item.edge,
-      fromNode: item.fromNode,
-      toNode: item.toNode,
-      startS: route.cum[index],
-      endS: route.cum[index + 1],
-    }));
+    this.traversedSegments.clear();
+    this.pathEdges = edges.map((item, index) => {
+      this.traversedSegments.add(segmentKey(item.fromNode, item.toNode));
+      return {
+        edge: item.edge,
+        fromNode: item.fromNode,
+        toNode: item.toNode,
+        startS: route.cum[index],
+        endS: route.cum[index + 1],
+      };
+    });
     this.uturnStreak = 0;
     return true;
   }
 
-  private appendEdge(edge: GraphEdge, fromNode: number, toNode: number): PlannedEdge {
+  private appendEdge(
+    edge: GraphEdge,
+    fromNode: number,
+    toNode: number,
+  ): { planned: PlannedEdge; newSegment: boolean } {
     const route = this.routeData;
     if (!route) throw new Error('フリー走行が開始されていません');
     const startS = route.total;
@@ -601,7 +668,13 @@ export class FreeRider {
     const endS = route.total;
     const planned: PlannedEdge = { edge, fromNode, toNode, startS, endS };
     this.pathEdges.push(planned);
-    return planned;
+    const key = segmentKey(fromNode, toNode);
+    const newSegment = !this.traversedSegments.has(key);
+    if (newSegment) {
+      this.traversedSegments.add(key);
+      this.uturnStreak = 0;
+    }
+    return { planned, newSegment };
   }
 
   extendIfNeeded(
@@ -627,10 +700,6 @@ export class FreeRider {
       const incomingBearing = last.edge.bearing;
       const preference = this.choiceByNode.get(current) ?? 'auto';
       const candidates = this.graph.forwardCandidates(current, prevNode, incomingBearing);
-      // A junction with multiple forward choices is real progress (reset the dead-end
-      // turnaround streak). A forced degree-2 continuation is just retracing the same
-      // dead-end branch and must not reset the cap.
-      if (candidates.length >= 2) this.uturnStreak = 0;
       let edge: GraphEdge | null = null;
       if (preference === 'left') edge = candidates.find((c) => c.direction === 'left')?.edge ?? null;
       else if (preference === 'right') edge = candidates.find((c) => c.direction === 'right')?.edge ?? null;
@@ -654,11 +723,13 @@ export class FreeRider {
         }
         uturn = true;
       }
+      if (uturn) usedUturn = true;
+      const { newSegment } = this.appendEdge(edge, current, edge.to);
       if (uturn) {
-        this.uturnStreak++;
-        usedUturn = true;
+        // A U-turn only counts when it retraces an already traversed segment. Arriving on
+        // a fresh segment was progress and reset the streak in appendEdge.
+        this.uturnStreak = newSegment ? 1 : this.uturnStreak + 1;
       }
-      this.appendEdge(edge, current, edge.to);
       edgesAdded++;
     }
     if (usedUturn && edgesAdded > 0 && status === 'ok') status = 'dead-end-uturn';
@@ -723,15 +794,21 @@ export class FreeRider {
     if (direction === 'auto') this.choiceByNode.delete(info.nodeId);
     else this.choiceByNode.set(info.nodeId, direction);
     this.pathEdges = nextEdges;
+    this.traversedSegments.clear();
+    for (const planned of nextEdges) {
+      this.traversedSegments.add(segmentKey(planned.fromNode, planned.toNode));
+    }
     this.uturnStreak = 0;
     this.extendIfNeeded(currentS, FREE_RIDE.planAheadM);
     return { ok: true, changed: true };
   }
 }
 
+export type FreeCadenceMode = 'cruise' | 'manual' | 'sensor' | 'brake' | 'off';
+
 export interface FreeCadenceResult {
   cadence: number;
-  mode: 'cruise' | 'manual' | 'sensor' | 'brake' | 'off';
+  mode: FreeCadenceMode;
 }
 
 export function resolveFreeCadence(input: {
@@ -746,6 +823,64 @@ export function resolveFreeCadence(input: {
   if (raw > FREE_RIDE.manualThresholdRpm) return { cadence: raw, mode: 'manual' };
   if (input.cruiseEnabled) return { cadence: FREE_RIDE.autoCadenceRpm, mode: 'cruise' };
   return { cadence: 0, mode: 'off' };
+}
+
+export interface FreeHintInput {
+  paused: boolean;
+  flashText: string;
+  branch: BranchInfo | null;
+  waitHint: string;
+  waitVisible: boolean;
+  sensorConnected: boolean;
+  hasStandardPad: boolean;
+  hasPad: boolean;
+  cruiseEnabled: boolean;
+}
+
+export function freeBranchAutoLabel(branch: Pick<BranchInfo, 'auto'>): string {
+  if (branch.auto.direction === 'left') return '左へ';
+  if (branch.auto.direction === 'right') return '右へ';
+  return '直進';
+}
+
+/** Bottom hint text for free ride (pure so every input/pad state can be tested). */
+export function freeHintText(input: FreeHintInput): string {
+  if (input.paused) return '一時停止中';
+  if (input.flashText) return input.flashText;
+  const branch = input.branch;
+  if (branch && branch.distanceM <= FREE_RIDE.branchPromptM) {
+    const dist =
+      branch.distanceM <= FREE_RIDE.branchLockM
+        ? 'まもなく'
+        : `あと${Math.max(10, Math.round(branch.distanceM / 10) * 10)}m`;
+    if (branch.preference === 'left') return `${dist} 左へ（選択中）｜↓ / X でおまかせ`;
+    if (branch.preference === 'right') return `${dist} 右へ（選択中）｜↓ / X でおまかせ`;
+    const opts: string[] = [];
+    if (branch.left) opts.push('← 左');
+    if (branch.right) opts.push('→ 右');
+    const optText = opts.length > 0 ? `｜${opts.join(' / ')}` : '';
+    return `${dist} 分岐: おまかせ（${freeBranchAutoLabel(branch)}）${optText}`;
+  }
+  if (input.waitVisible && input.waitHint) return input.waitHint;
+  if (input.sensorConnected) {
+    return `フリー走行｜← → 分岐｜${input.hasStandardPad ? 'Start 一時停止' : 'Space 一時停止'}`;
+  }
+  if (!input.cruiseEnabled) {
+    if (input.hasStandardPad) {
+      return '↑ / A でペダル｜← → 分岐｜X おまかせ｜Y オートクルーズ｜B ブレーキ｜Start 一時停止';
+    }
+    if (input.hasPad) {
+      return '↑ でペダル｜← → 分岐｜C オートクルーズ｜Space 一時停止（パッドはキーボードで操作）';
+    }
+    return '↑ でペダル｜← → 分岐｜C オートクルーズ｜B ブレーキ｜Space 一時停止';
+  }
+  if (input.hasStandardPad) {
+    return 'オートクルーズ中｜← → 分岐｜Y 切替｜B ブレーキ｜Start 一時停止';
+  }
+  if (input.hasPad) {
+    return 'オートクルーズ中｜← → 分岐｜C 切替｜Space 一時停止（パッドはキーボードで操作）';
+  }
+  return 'オートクルーズ中｜← → 分岐｜C 切替｜B ブレーキ｜Space 一時停止';
 }
 
 export interface PadControlMemory {

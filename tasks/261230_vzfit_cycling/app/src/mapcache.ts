@@ -1,5 +1,5 @@
 /** Keep in sync with CACHE_NAME in public/sw.js (bump both on cache format changes). */
-export const MAP_CACHE_NAME = 'vzfit-map-v2';
+export const MAP_CACHE_NAME = 'vzfit-map-v3';
 
 const TILE_HOST = 'tiles.openfreemap.org';
 const PLANET_META_URL = 'https://tiles.openfreemap.org/planet';

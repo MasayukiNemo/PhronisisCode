@@ -308,8 +308,8 @@ export class MiniMap {
     this.marker.setRotation(this.heading);
   }
 
-  setRoute(route: RouteData): void {
-    if (this.route === route) return;
+  setRoute(route: RouteData, force = false): void {
+    if (this.route === route && !force) return;
     this.route = route;
     const bounds = new LngLatBounds();
     for (const p of route.points) bounds.extend([p.lon, p.lat]);

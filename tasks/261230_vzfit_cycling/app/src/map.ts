@@ -9,9 +9,9 @@ import {
 } from 'maplibre-gl';
 import type { Feature, FeatureCollection, LineString } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { MAP } from './config';
-import type { RoadFeatureLike } from './free_ride';
-import { fetchRoadTile } from './road_tiles';
+import { FREE_RIDE, MAP } from './config';
+import type { RoadFeatureLike, RoadTileRef } from './free_ride';
+import { fetchRoadTile, RoadTileHttpError } from './road_tiles';
 import { haversine, type LonLat, type RouteData } from './route';
 import { SceneryController, type MapMode } from './scenery';
 import { isRideCulledLayer } from './quality';
@@ -37,6 +37,17 @@ import {
   type TransitStop,
   type TransitStopAtRoute,
 } from './transit';
+
+export interface RoadTileBatch {
+  features: RoadFeatureLike[];
+  loadedTiles: RoadTileRef[];
+}
+
+interface RoadTileOutcome {
+  ok: boolean;
+  tile: RoadTileRef;
+  features: RoadFeatureLike[];
+}
 
 const ROUTE_SOURCE = 'planned-route';
 const TRANSIT_SOURCE = 'ride-transit';
@@ -118,6 +129,7 @@ export class MapView {
   private transitNeedsQuery = false;
   private transitEmptyTries = 0;
   private lastTransitRefreshAt = 0;
+  private styleWaiters: Array<(ok: boolean) => void> = [];
 
   constructor(container: HTMLElement, initialMode: MapMode = 'simple', pixelRatio?: number) {
     this.container = container;
@@ -186,6 +198,9 @@ export class MapView {
           this.setRideLayerCulling(wanted);
         }
       }
+      const waiters = this.styleWaiters;
+      this.styleWaiters = [];
+      for (const resolve of waiters) resolve(true);
     });
     this.map.on('error', (e) => {
       console.warn('[map] error', e.error ?? e);
@@ -508,11 +523,42 @@ export class MapView {
     console.warn('[map] 読み込み済みタイルのフィーチャを取得できません', e);
   }
 
-  private readonly roadTileCache = new Map<string, Promise<RoadFeatureLike[]>>();
+  private readonly roadTileCache = new Map<string, Promise<RoadTileOutcome>>();
+  private readonly roadTileFailures = new Map<
+    string,
+    { failures: number; nextRetryAt: number }
+  >();
+  private tileQueue: Array<() => void> = [];
+  private activeTileFetches = 0;
   private roadTileConfig: { template: string; zoom: number } | null = null;
+  private roadTileConfigFailedUntil = 0;
+
+  isStyleReady(): boolean {
+    return this.styleReady;
+  }
+
+  /** Resolve when the map style is ready, or false after timeout. */
+  waitForStyleReady(timeoutMs = 8000): Promise<boolean> {
+    if (this.styleReady) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      let done = false;
+      let timer = 0;
+      const finish = (ok: boolean): void => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        const index = this.styleWaiters.indexOf(finish);
+        if (index >= 0) this.styleWaiters.splice(index, 1);
+        resolve(ok);
+      };
+      timer = setTimeout(() => finish(false), Math.max(0, timeoutMs)) as unknown as number;
+      this.styleWaiters.push(finish);
+    });
+  }
 
   private async resolveRoadTileConfig(): Promise<{ template: string; zoom: number } | null> {
     if (this.roadTileConfig) return this.roadTileConfig;
+    if (Date.now() < this.roadTileConfigFailedUntil) return null;
     const src = this.map.getSource('openmaptiles') as unknown as
       | { tiles?: unknown; maxzoom?: unknown }
       | undefined;
@@ -554,32 +600,65 @@ export class MapView {
     } catch {
       /* fall through */
     }
+    this.roadTileConfigFailedUntil = Date.now() + 5000;
     return null;
+  }
+
+  private scheduleTileTask<T>(task: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const run = (): void => {
+        this.activeTileFetches++;
+        task()
+          .then(resolve, reject)
+          .finally(() => {
+            this.activeTileFetches--;
+            const next = this.tileQueue.shift();
+            if (next) next();
+          });
+      };
+      if (this.activeTileFetches < FREE_RIDE.tileConcurrency) run();
+      else this.tileQueue.push(run);
+    });
+  }
+
+  private cacheRoadTile(key: string, promise: Promise<RoadTileOutcome>): void {
+    this.roadTileCache.delete(key);
+    this.roadTileCache.set(key, promise);
+    while (this.roadTileCache.size > FREE_RIDE.tileCacheMaxEntries) {
+      const oldest = this.roadTileCache.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      this.roadTileCache.delete(oldest);
+    }
   }
 
   /**
    * Fetch the z14 main-road tiles in a ring around a point via the same OpenFreeMap URL/SW
-   * cache, independent of the current map viewport. Cached per tile; failed tiles retry later.
+   * cache, independent of the current map viewport. Returns decoded features plus the set of
+   * successfully loaded tiles (including road-empty tiles). Failed tiles use exponential backoff.
    */
   async prefetchMainRoadTilesAround(
     lon: number,
     lat: number,
     radius = 1,
-  ): Promise<RoadFeatureLike[]> {
-    if (!this.styleReady) return [];
+    options: { timeoutMs?: number } = {},
+  ): Promise<RoadTileBatch> {
+    const empty: RoadTileBatch = { features: [], loadedTiles: [] };
+    if (!this.styleReady) return empty;
     const cfg = await this.resolveRoadTileConfig();
-    if (!cfg) return [];
+    if (!cfg) return empty;
     const z = cfg.zoom;
     const n = 2 ** z;
     const fx = ((lon + 180) / 360) * n;
     const rad = (lat * Math.PI) / 180;
     const fy =
       ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n;
-    if (!Number.isFinite(fx) || !Number.isFinite(fy)) return [];
+    if (!Number.isFinite(fx) || !Number.isFinite(fy)) return empty;
     const x0 = Math.floor(fx);
     const y0 = Math.floor(fy);
     const r = Math.max(0, Math.min(2, Math.floor(radius)));
-    const tasks: Array<Promise<RoadFeatureLike[]>> = [];
+    const now = Date.now();
+    const timeoutMs = Math.max(500, options.timeoutMs ?? FREE_RIDE.tileFetchTimeoutMs);
+    const tasks: Array<Promise<RoadTileOutcome>> = [];
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         const x = ((x0 + dx) % n + n) % n;
@@ -587,21 +666,67 @@ export class MapView {
         if (y < 0 || y >= n) continue;
         const key = `${z}/${x}/${y}`;
         let task = this.roadTileCache.get(key);
-        if (!task) {
-          task = fetchRoadTile(cfg.template, z, x, y).catch(() => {
-            this.roadTileCache.delete(key);
-            return [];
+        if (task) {
+          // Refresh LRU order on access.
+          this.cacheRoadTile(key, task);
+        } else {
+          const failed = this.roadTileFailures.get(key);
+          if (failed && now < failed.nextRetryAt) continue;
+          const tile: RoadTileRef = { z, x, y };
+          task = this.scheduleTileTask(async (): Promise<RoadTileOutcome> => {
+            try {
+              const features = await fetchRoadTile(cfg.template, z, x, y, timeoutMs);
+              return { ok: true, tile, features };
+            } catch (e) {
+              const prev = this.roadTileFailures.get(key)?.failures ?? 0;
+              let delay = Math.min(
+                FREE_RIDE.tileBackoffMaxMs,
+                FREE_RIDE.tileBackoffBaseMs * 2 ** prev,
+              );
+              if (e instanceof RoadTileHttpError && e.retryAfterMs !== undefined) {
+                delay = Math.max(delay, e.retryAfterMs);
+              }
+              this.roadTileFailures.set(key, {
+                failures: prev + 1,
+                nextRetryAt: Date.now() + delay,
+              });
+              return { ok: false, tile, features: [] };
+            }
           });
-          this.roadTileCache.set(key, task);
+          const tracked = task.then((outcome) => {
+            if (outcome.ok) this.roadTileFailures.delete(key);
+            else this.roadTileCache.delete(key);
+            return outcome;
+          });
+          this.cacheRoadTile(key, tracked);
+          task = tracked;
         }
         tasks.push(task);
       }
     }
     try {
-      return (await Promise.all(tasks)).flat();
+      const outcomes = await Promise.all(tasks);
+      const features: RoadFeatureLike[] = [];
+      const loadedTiles: RoadTileRef[] = [];
+      for (const outcome of outcomes) {
+        if (!outcome.ok) continue;
+        loadedTiles.push(outcome.tile);
+        if (outcome.features.length > 0) features.push(...outcome.features);
+      }
+      return { features, loadedTiles };
     } catch {
-      return [];
+      return empty;
     }
+  }
+
+  /** Re-project cached transit stops onto a replanned route without discarding loaded stops. */
+  reprojectRideTransit(route: RouteData): void {
+    this.rideRoute = route;
+    this.routeTransit = routeTransitStops(this.transitStops, route);
+    this.transitSig = '';
+    this.transitNeedsQuery = true;
+    if (!this.styleReady) return;
+    this.applyTransitSource();
   }
 
   /** Hide style layers that do not contribute to the street-level ride view (labels, tunnels, etc.). */
@@ -790,13 +915,13 @@ export class MapView {
   queryMainRoads(): RoadFeatureLike[] {
     if (!this.styleReady) return [];
     try {
-      const filter: FilterSpecification = [
+      const filter = [
         'match',
         ['get', 'class'],
-        ['primary', 'secondary', 'tertiary', 'trunk'],
+        [...FREE_RIDE.allowedClasses],
         true,
         false,
-      ];
+      ] as unknown as FilterSpecification;
       return this.map.querySourceFeatures('openmaptiles', {
         sourceLayer: 'transportation',
         filter,
@@ -905,6 +1030,8 @@ export class MapView {
   leaveRide(): void {
     this.setTransitVisibility(false);
     this.rideRoute = null;
+    this.roadTileCache.clear();
+    this.roadTileFailures.clear();
     this.transitStops = [];
     this.routeTransit = [];
     this.transitSig = '';

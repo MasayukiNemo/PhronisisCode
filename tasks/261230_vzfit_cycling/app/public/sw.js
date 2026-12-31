@@ -1,5 +1,80 @@
-const CACHE_NAME = 'vzfit-map-v2';
+const CACHE_NAME = 'vzfit-map-v3';
 const CACHE_PREFIX = 'vzfit-map-';
+const MAX_CACHE_ENTRIES = 3000;
+let planetVersion = '';
+
+function isVectorTileResponse(res) {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (!ct) return true;
+  if (ct.includes('text/html') || ct.includes('application/json') || ct.includes('text/plain')) {
+    return false;
+  }
+  return (
+    ct.includes('application/vnd.mapbox-vector-tile') ||
+    ct.includes('application/x-protobuf') ||
+    ct.includes('application/protobuf') ||
+    ct.includes('application/octet-stream') ||
+    ct.includes('application/x-gzip') ||
+    ct.includes('application/gzip')
+  );
+}
+
+function isJsonResponse(res) {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  return !ct.includes('text/html');
+}
+
+function canCache(url, res, isStyleOrMeta) {
+  if (!res || !(res.ok || res.type === 'opaque')) return false;
+  if (res.type === 'opaque') return true;
+  return isStyleOrMeta ? isJsonResponse(res) : isVectorTileResponse(res);
+}
+
+function planetPrefix(url) {
+  const match = /^\/planet\/([^/]+)\//.exec(url.pathname);
+  return match ? `/planet/${match[1]}/` : '';
+}
+
+async function pruneCache(cache) {
+  const keys = await cache.keys();
+  const excess = keys.length - MAX_CACHE_ENTRIES;
+  if (excess <= 0) return;
+  await Promise.all(keys.slice(0, excess).map((key) => cache.delete(key)));
+}
+
+async function dropOldPlanetVersions(cache, url) {
+  const prefix = planetPrefix(url);
+  if (!prefix) return;
+  if (planetVersion === prefix) return;
+  planetVersion = prefix;
+  const keys = await cache.keys();
+  await Promise.all(
+    keys
+      .filter((key) => {
+        try {
+          const keyUrl = new URL(key.url);
+          return (
+            keyUrl.hostname === 'tiles.openfreemap.org' &&
+            keyUrl.pathname.startsWith('/planet/') &&
+            !keyUrl.pathname.startsWith(prefix)
+          );
+        } catch {
+          return false;
+        }
+      })
+      .map((key) => cache.delete(key)),
+  );
+}
+
+async function storeResponse(cache, req, url, res, isStyleOrMeta) {
+  try {
+    await cache.put(req, res.clone());
+    if (!isStyleOrMeta) await dropOldPlanetVersions(cache, url);
+    await pruneCache(cache);
+  } catch {
+    /* quota or Cache API errors must not break the response */
+  }
+}
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -48,8 +123,8 @@ self.addEventListener('fetch', (event) => {
         if (isStyleOrMeta) {
           try {
             const res = await fetch(req);
-            if (res && (res.ok || res.type === 'opaque')) {
-              resolveCacheWrite(cache.put(req, res.clone()).catch(() => {}));
+            if (canCache(url, res, true)) {
+              resolveCacheWrite(storeResponse(cache, req, url, res, true));
             } else {
               resolveCacheWrite();
             }
@@ -68,8 +143,8 @@ self.addEventListener('fetch', (event) => {
         }
         try {
           const res = await fetch(req);
-          if (res && (res.ok || res.type === 'opaque')) {
-            resolveCacheWrite(cache.put(req, res.clone()).catch(() => {}));
+          if (canCache(url, res, false)) {
+            resolveCacheWrite(storeResponse(cache, req, url, res, false));
           } else {
             resolveCacheWrite();
           }

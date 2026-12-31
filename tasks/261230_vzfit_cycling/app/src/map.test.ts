@@ -2,6 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildRoute } from './route';
 
 const fakeState = vi.hoisted(() => ({ maps: [] as any[], markers: [] as any[] }));
+const roadTileFetch = vi.hoisted(() => vi.fn());
+
+vi.mock('./road_tiles', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./road_tiles')>();
+  return { ...actual, fetchRoadTile: roadTileFetch };
+});
 
 vi.mock('maplibre-gl', () => {
   class FakeBounds {
@@ -259,5 +265,100 @@ describe('MapView style-load safety', () => {
         (d: any) => d?.type === 'FeatureCollection' && d.features.length === 0,
       ),
     ).toBe(true);
+  });
+});
+
+describe('MapView free-ride tile prefetch', () => {
+  afterEach(() => {
+    roadTileFetch.mockReset();
+    fakeState.maps.length = 0;
+    fakeState.markers.length = 0;
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function readyView() {
+    const { view, map } = makeView();
+    map.sources.set('openmaptiles', {
+      tiles: ['https://tiles.example/{z}/{x}/{y}.pbf'],
+      maxzoom: 14,
+    });
+    map.styleLoaded = true;
+    map.emit('load');
+    return { view, map };
+  }
+
+  it('returns empty before the style is ready and waits for load', async () => {
+    const { view, map } = makeView();
+    expect(await view.prefetchMainRoadTilesAround(136.9468, 35.1245, 0)).toEqual({
+      features: [],
+      loadedTiles: [],
+    });
+    const waiting = view.waitForStyleReady(5000);
+    map.styleLoaded = true;
+    map.emit('load');
+    await expect(waiting).resolves.toBe(true);
+  });
+
+  it('fetches the 3x3 ring once, caches it, and reports empty loaded tiles', async () => {
+    roadTileFetch.mockResolvedValue([]);
+    const { view } = readyView();
+    const first = await view.prefetchMainRoadTilesAround(136.9468, 35.1245, 1);
+    expect(roadTileFetch).toHaveBeenCalledTimes(9);
+    expect(first.features).toEqual([]);
+    expect(first.loadedTiles.length).toBe(9);
+    const second = await view.prefetchMainRoadTilesAround(136.9468, 35.1245, 1);
+    expect(roadTileFetch).toHaveBeenCalledTimes(9);
+    expect(second.loadedTiles.length).toBe(9);
+  });
+
+  it('backs off failed tiles instead of refetching every call', async () => {
+    roadTileFetch.mockRejectedValue(new Error('offline'));
+    const { view } = readyView();
+    let now = 100000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const first = await view.prefetchMainRoadTilesAround(136.9468, 35.1245, 0);
+    expect(first.loadedTiles).toEqual([]);
+    expect(roadTileFetch).toHaveBeenCalledTimes(1);
+    await view.prefetchMainRoadTilesAround(136.9468, 35.1245, 0);
+    expect(roadTileFetch).toHaveBeenCalledTimes(1);
+    now += 1000;
+    await view.prefetchMainRoadTilesAround(136.9468, 35.1245, 0);
+    expect(roadTileFetch).toHaveBeenCalledTimes(2);
+    // Second failure doubles the wait to 2s.
+    now += 1500;
+    await view.prefetchMainRoadTilesAround(136.9468, 35.1245, 0);
+    expect(roadTileFetch).toHaveBeenCalledTimes(2);
+    now += 600;
+    await view.prefetchMainRoadTilesAround(136.9468, 35.1245, 0);
+    expect(roadTileFetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('limits concurrent tile fetches and completes all queued tiles', async () => {
+    const resolvers: Array<(value: unknown[]) => void> = [];
+    roadTileFetch.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const { view } = readyView();
+    const pending = view.prefetchMainRoadTilesAround(136.9468, 35.1245, 1);
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+    expect(roadTileFetch).toHaveBeenCalledTimes(4);
+    let resolved = 0;
+    for (let guard = 0; guard < 30 && resolved < 9; guard++) {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      const batch = resolvers.splice(0);
+      if (batch.length === 0) continue;
+      for (const resolve of batch) {
+        resolve([]);
+        resolved++;
+      }
+    }
+    const result = await pending;
+    expect(roadTileFetch).toHaveBeenCalledTimes(9);
+    expect(result.loadedTiles.length).toBe(9);
   });
 });

@@ -13,7 +13,7 @@
 5. [x] `src/main.ts`: フリー走行状態・開始（タイル読込待ち/主要道路スナップ）・1秒ごとのグラフ更新と自動延伸・分岐選択と再計画・入力（Pad/キー）・巡航適用・HUD/案内/案内板/ミニ地図/プロファイル/ガイド更新・一時停止メニュー・フリー用リザルト・終了/再開・固定ルートとの分離
 6. [x] `index.html` / `src/style.css`: 設定画面のフリー走行入口、一時停止メニュー（dialog）、フリー用リザルト見出し、操作ガイド・状態表示。狭幅レイアウトを崩さない
 7. [x] テスト追加: `free_ride.test.ts`（フィルタ/グラフ/接続/oneway/自動選択/分岐/再計画/巡航/入力デッドゾーン・エッジ/窓）、`route.test.ts`（extend/replace/slice、既存不変）、`engine.test.ts`（openEnded）、`map.test.ts`（updateRideRoute/queryMainRoads）、必要ならhistory/quicksaveのfree非保存確認
-8. [x] ブラウザ確認（preview/dev）: フリー走行ボタン→自動前進→分岐表示→キーボード/モックPadで左/右/おまかせ→一時停止/再開→終了リザルト→もう一度/設定へ→固定ルート回帰。コンソールエラー確認
+8. [x] ブラウザ確認（preview/dev）: フリー走行ボタン→既定手動で停止→↑/Aで前進、C/Yでオートクルーズ→分岐表示→キーボード/モックPadで左/右/おまかせ→一時停止/再開→終了リザルト→もう一度/設定へ→固定ルート回帰。コンソールエラー確認
 9. [x] ドキュメント: app/README、MAC_SETUP、tasks/261230_vzfit_cycling brief/plan/log、このbrief/plan/log更新
 10. [x] 最終ゲート: typecheck/test/build/health、Hayato最終ゲート（2回・文書修正のみで確定）、commit/push、SC
 11. [x] 追補（2027-01-01 根本さん指摘）: オートクルーズを既定OFFへ（手動ペダル既定、Y/C任意ON）。周辺z14タイル3×3を直接取得・デコードする `src/road_tiles.ts` と `MapView.prefetchMainRoadTilesAround` を追加し、タイル境界での読込停止デッドロックを修正。テスト3件追加（219件/23ファイル）

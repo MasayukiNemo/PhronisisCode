@@ -185,4 +185,13 @@ describe('history', () => {
     expect(saveHistory([])).toBeNull();
     vi.unstubAllGlobals();
   });
+
+  it('rejects free-ride and open-ended routes from history', () => {
+    const free = fakeRoute();
+    free.source = 'free';
+    expect(() => toHistoryEntry({ route: free, start: START, end: END })).toThrow();
+    const open = fakeRoute();
+    open.openEnded = true;
+    expect(() => toHistoryEntry({ route: open, start: START, end: END })).toThrow();
+  });
 });

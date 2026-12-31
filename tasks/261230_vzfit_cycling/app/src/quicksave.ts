@@ -100,6 +100,9 @@ function roundPoints(points: TrackPoint[]): TrackPoint[] {
 /** Build the serializable snapshot for the current ride state. */
 export function makeQuickSave(input: QuickSaveInput, now = Date.now()): QuickSave {
   const { route, ride } = input;
+  if (route.openEnded || route.source === 'free') {
+    throw new Error('フリー走行はクイック保存できません');
+  }
   if (route.points.length > QUICK_SAVE_MAX_POINTS) {
     throw new RangeError(`ルートの点が多すぎます（最大${QUICK_SAVE_MAX_POINTS}点）`);
   }

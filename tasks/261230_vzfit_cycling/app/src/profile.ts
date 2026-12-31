@@ -26,8 +26,9 @@ export function createProfile(svg: SVGSVGElement, route: RouteData): ProfileHand
     min = mid - 2.5;
     max = mid + 2.5;
   }
+  const span = Math.max(1e-6, route.total);
   const x = (s: number): number =>
-    padX + (Math.max(0, Math.min(route.total, s)) / route.total) * (W - padX * 2);
+    padX + (Math.max(0, Math.min(route.total, s)) / span) * (W - padX * 2);
   const y = (e: number): number => H - padY - ((e - min) / (max - min)) * (H - padY * 2);
   const pts = route.points
     .map((p, i) => `${x(route.cum[i]).toFixed(1)},${y(p.ele).toFixed(1)}`)

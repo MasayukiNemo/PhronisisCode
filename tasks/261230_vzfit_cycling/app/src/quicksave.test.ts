@@ -209,4 +209,13 @@ describe('quick save', () => {
     );
     expect(quickSaveSummary(hourly)).toContain('1:02:05');
   });
+
+  it('rejects free-ride and open-ended routes from quick save', () => {
+    const free = sampleRoute();
+    free.source = 'free';
+    expect(() => makeQuickSave(sampleInput({ route: free }))).toThrow();
+    const open = sampleRoute();
+    open.openEnded = true;
+    expect(() => makeQuickSave(sampleInput({ route: open }))).toThrow();
+  });
 });

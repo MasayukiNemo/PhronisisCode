@@ -29,6 +29,8 @@ export interface RouteData {
   elevationFetched?: boolean;
   /** Free ride: the route grows; reaching the current end does not finish the ride. */
   openEnded?: boolean;
+  /** Bumped when points/total are mutated in place so derived caches can invalidate. */
+  revision?: number;
 }
 
 const EARTH_R = 6371008.8;
@@ -90,7 +92,7 @@ export function buildRoute(
   const total = cum[cum.length - 1];
   if (!Number.isFinite(total) || total < 1) throw new Error('ルートの距離がゼロです');
   if (!Number.isFinite(ascent)) throw new Error('標高差を計算できません');
-  return { name, source, points, cum, total, ascent };
+  return { name, source, points, cum, total, ascent, revision: 0 };
 }
 
 function validatePoint(p: TrackPoint): void {
@@ -141,6 +143,7 @@ export function appendRoutePoints(route: RouteData, newPoints: TrackPoint[]): nu
   }
   route.total = cumPrev;
   route.ascent += ascentAdded;
+  if (added > 0) route.revision = (route.revision ?? 0) + 1;
   return added;
 }
 
@@ -168,6 +171,7 @@ export function truncateRouteAt(route: RouteData, s: number): void {
   route.cum = cum;
   route.total = target;
   route.ascent = ascent;
+  route.revision = (route.revision ?? 0) + 1;
 }
 
 /**

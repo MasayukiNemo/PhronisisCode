@@ -1232,6 +1232,10 @@ button.wide {
 }
 
 .demo-hint {
+  max-width: calc(100vw - 32px);
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: anywhere;
   position: absolute;
   left: 50%;
   bottom: 136px;
@@ -1242,6 +1246,13 @@ button.wide {
   border-radius: 999px;
   font-size: 12px;
   white-space: nowrap;
+}
+
+.free-pause-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 29;
+  background: rgba(2, 6, 14, 0.55);
 }
 
 .free-pause {
@@ -1255,6 +1266,13 @@ button.wide {
   padding: 18px 20px;
   z-index: 30;
   background: rgba(8, 14, 28, 0.96);
+}
+
+.free-pause-grid button {
+  margin-left: 6px;
+  padding: 2px 10px;
+  font-size: 12px;
+  min-height: 0;
 }
 
 .free-pause h3 {

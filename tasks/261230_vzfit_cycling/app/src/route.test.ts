@@ -101,6 +101,7 @@ describe('route', () => {
     expect(r.cum[r.cum.length - 1]).toBeCloseTo(r.total, 6);
     expect(r.ascent).toBe(25);
     expect(r.openEnded).toBe(true);
+    expect(r.revision).toBeGreaterThan(0);
   });
 
   it('truncates the tail and slices windows without changing the prefix', () => {
@@ -126,6 +127,15 @@ describe('route', () => {
     expect(r.points).toEqual(prefix);
     expect(r.cum[r.cum.length - 1]).toBeCloseTo(sCut, 6);
     expect(r.openEnded).toBe(true);
+    expect(r.revision).toBeGreaterThan(0);
+
+    // Truncating mid-edge keeps an interpolated point and bumps the revision again.
+    const beforeMid = r.revision;
+    const mid = (r.cum[0] + r.cum[1]) / 2;
+    truncateRouteAt(r, mid);
+    expect(r.total).toBeCloseTo(mid, 6);
+    expect(r.points.length).toBeGreaterThanOrEqual(2);
+    expect(r.revision).toBe((beforeMid ?? 0) + 1);
   });
 
   it('rejects invalid coordinates and non-finite totals', () => {
