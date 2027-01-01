@@ -27,8 +27,15 @@
 9. クイックセーブには保存しない。画質/FPSは自動変更しない。ミニ地図には適用しない。SW/mapcache/quicksave/scenery/play.bat/依存は不変。
 10. ロールバックは`vzfit.relief.v1`をOFFにするか、`relief.ts`関連差分をrevertすれば従来環境に戻る。Stage 3の採否・既定値変更は別判断・別コミット。
 
+## Stage 3予備計測（参考・単発）
+- 条件: devサーバー（5173）、情景、軽量画質、30fps、フリー走行、約4秒サンプル、`__vz.relief.setMode`で切替、各1回（3回中央値・GPUメモリ・長タスクは未実施）。
+- OFF: rAF avg20.2ms / p95 33.4ms / >50ms 2件、Map render間隔 avg35.0ms / p95 55.6ms / >50ms 7件（起動直後の揺らぎ含む）。
+- 陰影: rAF avg19.0ms / p95 33.4ms / >50ms 3件、render avg32.1ms / p95 44.0ms / >50ms 4件。OFFと同程度。
+- 起伏: 適用3秒後 rAF avg32.5ms / p95 66.8ms / max416.6ms / >50ms 14件、render avg36.0ms / p95 82.5ms / max410.9ms / >50ms 19件。適用8秒後も rAF p95 50.0ms / >50ms 8件、render p95 70.4ms / >50ms 12件。DEM 17タイル取得。
+- 所見: この環境・条件では3D起伏は明確なフレーム落ちがあり、hillshadeは軽い。予備値のため正式な採否は3回計測・GPU/メモリ・坂ルート確認後。
+
 ## Stage 3で残る評価項目
-- 走行中の定量性能（平均fps、p95フレーム間隔、long task、GPU/JSメモリ、DEMタイル数・失敗数）
+- 走行中の定量性能（平均fps、p95フレーム間隔、long task、GPU/JSメモリ、DEMタイル数・失敗数）の3回計測
 - 坂ルートでの見た目・地形ブロック崩壊の有無、ライダーマーカー/ルート線/ピンの追従
 - DEM遮断・オフライン・低速回線の実ブラウザ確認、Mac実機
 - 走行フルterrainを残すかhillshadeのみ/プレビュー限定にするかの採否判断

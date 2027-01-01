@@ -11,6 +11,7 @@
 | 2027-01-02 | 検証: typecheck PASS、254件/24ファイル PASS（既存238不変＋relief16件）、build PASS、health 5/5 PASS | PASS |
 | 2027-01-02 | ブラウザ（dev 5173）実測: 起動時 relief=null・DEMリクエスト0。情景モードで陰影ON→raster-demソース/hillshadeレイヤ追加・status「陰影を表示中」・localStorage hillshade。起伏ON→terrain `{source:'relief-dem',exaggeration:0.35}`・hillshade層削除・status「起伏を表示中」。OFF→source/layer/terrain null・localStorage off。シンプル切替→自動OFF・ボタンdisabled・「情景モードで使えます」。スクリーンショット取得。新規コンソールエラー0（既知8765のみ）。テスト後localStorage reliefキー削除・mapMode元のsceneryへ復元 | PASS |
 | 2027-01-02 | 未実施: 走行中の定量性能計測（fps/p95/longtask/GPUメモリ）、坂ルートでの視覚確認、DEMブロック/オフラインの実ブラウザ確認、Mac実機。Stage3の採否判断は次段階 | 残課題 |
+| 2027-01-02 | Stage 3予備計測（dev 5173・情景・軽量画質・30fps・フリー走行・約4秒・各1回、`__vz.relief.setMode`で切替）: OFF rAF avg20.2ms/p9533.4/over50 2、render avg35.0/p9555.6/over50 7（初回ノイズ含む）。陰影 rAF avg19.0/p9533.4/over50 3、render avg32.1/p9544.0/over50 4。起伏は適用3秒後 rAF avg32.5/p9566.8/max416.6/over50 14、render avg36.0/p9582.5/over50 19。さらに5秒待った後 rAF avg23.2/p9550.0/over50 8、render avg34.2/p9570.4/over50 12。DEV 17タイル取得。陰影はOFFと同程度、起伏は明確にフレーム落ち（この環境では重い）。単発予備値なので3回中央値・GPUメモリ・坂ルート・長タスクは未実施 | 予備データ（Stage3本計測は残） |
 
 ## 判断の軌跡
 
