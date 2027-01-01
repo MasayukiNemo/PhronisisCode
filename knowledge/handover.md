@@ -49,6 +49,7 @@ hooks/                              # pre-commit/pre-push + python_run.sh/utf8_c
 | 2027-01-01 | VZfitフリー走行の右左折フィードバックと折り返し追補 | 実機報告「右左折指示が聞いているかわかりづらい」「折り返し無限往復」に対応。分岐選択を150m手前より先も受付、Flash通知・ガイド「（選択中）」＋オレンジ枠・遠方でも選択中ヒント・同一/不可/無分岐通知を追加。折り返しは `uturnCap:1`・`uturnNodeCap:2`・`uturnBlocked` で連続1回＋同一ノード上限に強化し、走行中の新規タイル追加で上限がリセットされないよう変更。テスト235件/23ファイル PASS、typecheck/build/health 5/5 PASS、ブラウザでフィードバック確認・新規エラー0。実データ模擬走行では無限往復未再現（旧ビルド/キャッシュの可能性、再現位置共有待ち）。Hayato PASS。task: tasks/270101_vzfit_free_ride_uturn_feedback。詳細 `knowledge/session_log/20270101_vzfit_turn_uturn.md` |
 | 2027-01-01 | VZfit起動用 play.bat 追加 | 根本さん「バッチファイル頼む」→ `tasks/261230_vzfit_cycling/app/play.bat` を追加。ダブルクリックでNode確認・初回npm install・既起動検出・localhost:5173の応答待ち後にブラウザを開きつつ `npm run dev` を実行。UTF-8日本語版はcmd/CP932で構文破綻したためASCII＋CRLFに修正。実起動でVite起動・HTTP 200・プロセス停止・ポート解放を確認。README起動節に追記。Hayato PASS（軽微WARNのみ）。task: tasks/270101_vzfit_play_bat。詳細 `knowledge/session_log/20270101_vzfit_play_bat.md` |
 | 2027-01-02 | VZfitフリー走行の交差点接続修正 | 実機報告「黄色道路でも曲がれない」「左に曲がれるのに左には曲がれない」に対応。原因はOpenMapTiles簡略化で交差点の共有頂点が省かれ、頂点間2.5mスナップだけでは接続できなかったこと（実タイル3×3で内部交差209・T字192件を検出）。MainRoadGraphにエッジ空間索引を追加し、同一layer/brunnelの線分内部交差・T字端点を交差ノードで分割接続（oneway/restricted/classWeight継承、層違い非接続維持）。テスト238件/23ファイル・typecheck/build/health 5/5 PASS、previewブラウザ起動・エラー0。フリーはopenEndedで勝手にゴールしないことも確認。Hayato PASS。実地点未共有と構築457msは残課題。task: tasks/270102_vzfit_free_ride_junctions。詳細 `knowledge/session_log/20270102_vzfit_junctions.md` |
+| 2027-01-02 | VZfit地形起伏表示の実験（既定OFF・陰影/3D起伏） | 根本さん「現在うまく動いている環境は壊さず切り替えられるように」＋神々で実験段階を検討。6神並列相談を `design.md` に確定版で統合（Stage0→1 hillshade→2 terrain0.35→3定量評価）。新キー`vzfit.relief.v1`のみ、`src/relief.ts`＋DI ReliefController、`relief-`カリング除外、視点パネル「起伏（実験）: OFF/陰影/起伏」、情景限定、ON時AWS Terrarium z14 probe→失敗/エラーは自動OFF、シンプル切替で自動OFF、SW/QuickSave/scenery/既存238テスト不変。テスト254件/24ファイル PASS、typecheck/build/health 5/5 PASS、ブラウザでOFF DEM0件・陰影/起伏ON/OFF・シンプル切替・地形ONフリー走行・スクショ・新規エラー0。Hayato WARN→design確定→PASS。Stage3の定量性能/坂視覚/DEM遮断実機/Mac確認は残課題。task: tasks/270102_vzfit_terrain_relief。詳細 `knowledge/session_log/20270102_vzfit_terrain_relief.md` |
 
 ## 残課題
 
@@ -58,6 +59,7 @@ hooks/                              # pre-commit/pre-push + python_run.sh/utf8_c
 - VZfit（tasks/261230_vzfit_cycling）: CAD70実機でのローカルブリッジ接続・停止時減速の再確認、上り坂速度の体感確認、Mac実機での実行/Bluetooth確認が残り
 - VZfitフリー走行: 実機ゲームパッド各機種/OS・実機CAD70併用・実時間10分超のメモリ/描画・オフライン未キャッシュ地域・別地域の道路密度・GitHub Pages実配信は未確認
 - VZfitフリー走行の残課題: `FreeRideSession`抽出、Worker化、アプリシェルprecache/manifest、第三者通知ファイル、bfcache復帰時のBLE/ブリッジ再開、高緯度スナップ、失敗タイル404系の再試行除外、main.ts統合テストの常設化は未実施。実機Pad各機種/OS・実機CAD70・オフライン実機・Safariは未確認。交差点接続修正後も曲がれない地点があれば場所を共有して追加調査する。グラフ平面化の構築コスト（実測約457ms/3×3）のWorker化・分割処理も残課題
+- VZfit地形起伏PoC（tasks/270102_vzfit_terrain_relief、既定OFF）: Stage3の走行中定量性能（fps/p95/longtask/GPUメモリ）、坂ルートでの視覚・マーカー追従・ブロック崩壊有無、DEM遮断/オフラインの実ブラウザ、Mac実機確認が未実施。DEMのSWキャッシュ、既定ON化、hillshade/terrain併用、Worker化は別判断。既定OFF・情景限定・SW/QuickSave不変は維持すること
 
 ## 運用メモ
 
