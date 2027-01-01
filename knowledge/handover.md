@@ -59,7 +59,7 @@ hooks/                              # pre-commit/pre-push + python_run.sh/utf8_c
 - VZfit（tasks/261230_vzfit_cycling）: CAD70実機でのローカルブリッジ接続・停止時減速の再確認、上り坂速度の体感確認、Mac実機での実行/Bluetooth確認が残り
 - VZfitフリー走行: 実機ゲームパッド各機種/OS・実機CAD70併用・実時間10分超のメモリ/描画・オフライン未キャッシュ地域・別地域の道路密度・GitHub Pages実配信は未確認
 - VZfitフリー走行の残課題: `FreeRideSession`抽出、Worker化、アプリシェルprecache/manifest、第三者通知ファイル、bfcache復帰時のBLE/ブリッジ再開、高緯度スナップ、失敗タイル404系の再試行除外、main.ts統合テストの常設化は未実施。実機Pad各機種/OS・実機CAD70・オフライン実機・Safariは未確認。交差点接続修正後も曲がれない地点があれば場所を共有して追加調査する。グラフ平面化の構築コスト（実測約457ms/3×3）のWorker化・分割処理も残課題
-- VZfit地形起伏PoC（tasks/270102_vzfit_terrain_relief、既定OFF）: Stage3の走行中定量性能（fps/p95/longtask/GPUメモリ）、坂ルートでの視覚・マーカー追従・ブロック崩壊有無、DEM遮断/オフラインの実ブラウザ、Mac実機確認が未実施。予備計測（dev・情景・軽量・30fps・フリー走行・4秒1回）ではhillshadeはOFFと同程度、3D起伏はrAF p95 50〜66.8ms・render p95 70.4〜82.5ms・>50ms 8〜14件/4秒でフレーム落ちだったが、根本さん実機（5km ガーデンふ頭から笠覆寺 05_4）では「なにも問題ない。陰影はよくわからなかった、起伏でも重さをかんじなかった」。hillshadeは平地〜低丘陵で分かりにくい。DEMのSWキャッシュ、既定ON化、hillshadeの廃止/強化/補助扱い、hillshade/terrain併用、Worker化は別判断。既定OFF・情景限定・SW/QuickSave不変は維持すること
+- VZfit地形起伏PoC（tasks/270102_vzfit_terrain_relief、既定OFF）: Stage3の走行中定量性能（fps/p95/longtask/GPUメモリ）、坂ルートでの視覚・マーカー追従・ブロック崩壊有無、DEM遮断/オフラインの実ブラウザ、Mac実機確認が未実施。予備計測（dev・情景・軽量・30fps・フリー走行・4秒1回）ではhillshadeはOFFと同程度、3D起伏はrAF p95 50〜66.8ms・render p95 70.4〜82.5ms・>50ms 8〜14件/4秒でフレーム落ちだったが、根本さん実機（5km ガーデンふ頭から笠覆寺 05_4）では「なにも問題ない。陰影はよくわからなかった、起伏でも重さをかんじなかった」。追加要望「起伏に陰影つけるとらしくなる？」を受け、起伏時もhillshadeを別DEMソース`relief-dem-shade`で併用（terrainは`relief-dem`）、hillshade exaggeration 0.65へ強化し、テスト256件/24ファイル・ブラウザ確認・Hayato WARN→PASSで反映済み。DEMのSWキャッシュ、既定ON化、Worker化、実機での併用後の体感再確認は別判断。既定OFF・情景限定・SW/QuickSave不変は維持すること
 
 ## 運用メモ
 

@@ -23,3 +23,4 @@
 - 非致命注記: 保存terrainのリロード時はprobe未経由で直接適用（エラーハンドラで自動OFFに収束）、切替probe中の旧effective表示。
 - 追加のStage 3予備計測（dev 5173・情景・軽量・30fps・フリー走行・約4秒・各1回）: 陰影はOFFと同程度だが、3D起伏はrAF p95 66.8→50.0ms、render p95 82.5→70.4ms、>50ms 14→8件/4秒と明確なフレーム落ち。正式な3回計測・GPUメモリ・坂ルートは未実施。
 - 根本さん実機フィードバック（5km ガーデンふ頭から笠覆寺 05_4）: 「なにも問題ない。陰影はよくわからなかった、起伏でも重さをかんじなかった」。動作問題なし。hillshadeは平地〜低丘陵で分かりにくく、terrainの体感負荷はなし。既定OFF・情景限定は維持し、hillshadeの扱いと既定変更は次判断。
+- 追加フィードバック「起伏に陰影つけるともっとらしくなる？なんとなく起伏は感じるが地面がのっぺりしてる」→ 起伏（terrain）時もhillshadeを重ねるよう変更。hillshade専用DEMソース`relief-dem-shade`とterrain用`relief-dem`に分けてMapLibreの同一ソース警告を回避し、hillshade exaggerationを0.45→0.65へ強化。テスト256件/24ファイル、build/health PASS、ブラウザで両ソース・hillshade・terrain・警告/エラー0を確認。Hayato WARN（log判断表とdesignの旧記述）→docs更新でPASS。
