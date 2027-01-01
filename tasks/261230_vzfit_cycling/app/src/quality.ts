@@ -91,6 +91,8 @@ export function isRideCulledLayer(layer: { id?: unknown; type?: unknown }): bool
   if (typeof layer.id !== 'string') return false;
   // Custom ride overlays (planned route, transit labels) stay even when they are symbols.
   if (layer.id.startsWith('route-') || layer.id.startsWith('ride-transit-')) return false;
+  // Experimental relief layers are user-toggled and must survive ride culling.
+  if (layer.id.startsWith('relief-')) return false;
   if (layer.type === 'symbol') return true;
   return !RIDE_KEEP_LAYERS.has(layer.id);
 }

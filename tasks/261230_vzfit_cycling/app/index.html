@@ -229,6 +229,16 @@
             <button type="button" data-map-mode="simple" class="active" aria-pressed="true">シンプル</button>
             <button type="button" data-map-mode="scenery" aria-pressed="false">情景</button>
           </div>
+          <div class="seg-row" role="group" aria-labelledby="relief-label">
+            <span id="relief-label">起伏（実験）</span>
+            <button type="button" data-relief="off" class="active" aria-pressed="true" aria-describedby="relief-note relief-status">OFF</button>
+            <button type="button" data-relief="hillshade" aria-pressed="false" aria-describedby="relief-note relief-status">陰影</button>
+            <button type="button" data-relief="terrain" aria-pressed="false" aria-describedby="relief-note relief-status">起伏</button>
+          </div>
+          <p id="relief-note" class="tiny">
+            情景モードの地図に実験用の陰影/3D起伏を表示します（既定OFF・見た目のみ）。勾配・速度・獲得標高には影響しません（フリー走行は平坦固定のまま）。重いときはOFFかフレームレートを下げてください。
+          </p>
+          <p id="relief-status" class="tiny" role="status" aria-live="polite"></p>
           <div class="seg-row">
             <span>画質</span>
             <button type="button" data-quality="high" aria-pressed="false">高</button>

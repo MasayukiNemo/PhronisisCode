@@ -12,6 +12,12 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { FREE_RIDE, MAP } from './config';
 import type { RoadFeatureLike, RoadTileRef } from './free_ride';
 import { fetchRoadTile, RoadTileHttpError } from './road_tiles';
+import {
+  RELIEF_SOURCE,
+  ReliefController,
+  type ReliefMode,
+  type ReliefTarget,
+} from './relief';
 import { haversine, type LonLat, type RouteData } from './route';
 import { SceneryController, type MapMode } from './scenery';
 import { isRideCulledLayer } from './quality';
@@ -109,6 +115,10 @@ export class MapView {
   private readonly container: HTMLElement;
   private mode: MapMode;
   private readonly scenery: SceneryController;
+  private readonly relief: ReliefController;
+  private requestedRelief: ReliefMode = 'off';
+  private reliefErrorHandler: ((e: unknown) => void) | null = null;
+  private reliefErrorWarned = false;
   private locateWarned = false;
   /** Cached named features from loaded tiles; refreshed only after moving far enough to need new tiles. */
   private cachedRoads: NamedRoad[] = [];
@@ -170,6 +180,39 @@ export class MapView {
       getLight: () => this.map.getLight() as LightSpecification | undefined,
       setLight: (light) => this.map.setLight(light),
     });
+    const reliefTarget: ReliefTarget = {
+      getLayers: () => {
+        const style = this.map.getStyle();
+        return (style?.layers ?? []).map((layer) => ({
+          id: typeof layer.id === 'string' ? layer.id : undefined,
+          type: layer.type,
+        }));
+      },
+      hasSource: (id) => Boolean(this.map.getSource(id)),
+      addSource: (id, spec) =>
+        this.map.addSource(id, spec as unknown as Parameters<MlMap['addSource']>[1]),
+      removeSource: (id) => this.map.removeSource(id),
+      hasLayer: (id) => Boolean(this.map.getLayer(id)),
+      addLayer: (spec, beforeId) =>
+        this.map.addLayer(
+          spec as unknown as Parameters<MlMap['addLayer']>[0],
+          beforeId,
+        ),
+      removeLayer: (id) => this.map.removeLayer(id),
+      getTerrain: () => {
+        const terrain = this.map.getTerrain();
+        if (!terrain) return null;
+        return {
+          source: terrain.source,
+          exaggeration: terrain.exaggeration ?? 1,
+        };
+      },
+      setTerrain: (terrain) =>
+        this.map.setTerrain(
+          terrain as unknown as Parameters<MlMap['setTerrain']>[0],
+        ),
+    };
+    this.relief = new ReliefController(reliefTarget);
     this.map.on('load', () => {
       this.styleReady = true;
       this.polishStyle();
@@ -177,6 +220,7 @@ export class MapView {
         this.applyBuildingScale(this.requestedBuildingScale);
       }
       this.scenery.apply(this.mode);
+      this.applyRelief();
       if (this.rideRoute) {
         // enterRide() may run before the style is ready (slow network / quick load).
         // Sync the ride route, culling and transit layers now that style layers exist.
@@ -203,6 +247,15 @@ export class MapView {
       for (const resolve of waiters) resolve(true);
     });
     this.map.on('error', (e) => {
+      const sourceId = (e as { sourceId?: string }).sourceId;
+      if (sourceId === RELIEF_SOURCE) {
+        if (!this.reliefErrorWarned) {
+          this.reliefErrorWarned = true;
+          console.warn('[relief] DEM error', e.error ?? e);
+        }
+        this.reliefErrorHandler?.(e);
+        return;
+      }
       console.warn('[map] error', e.error ?? e);
     });
     this.map.on('sourcedata', (e) => {
@@ -302,6 +355,46 @@ export class MapView {
     this.mode = mode;
     this.container.classList.toggle('map-scenery', mode === 'scenery');
     if (this.styleReady) this.scenery.apply(mode);
+  }
+
+  /** Experimental relief overlay. The caller passes the already resolved effective mode. */
+  setRelief(mode: ReliefMode): void {
+    if (mode !== this.requestedRelief) this.reliefErrorWarned = false;
+    this.requestedRelief = mode;
+    if (this.styleReady) this.applyRelief();
+  }
+
+  getRequestedRelief(): ReliefMode {
+    return this.requestedRelief;
+  }
+
+  getAppliedRelief(): ReliefMode {
+    return this.relief.appliedMode;
+  }
+
+  onReliefError(handler: (e: unknown) => void): void {
+    this.reliefErrorHandler = handler;
+  }
+
+  getCenter(): LonLat {
+    const center = this.map.getCenter();
+    return { lon: center.lng, lat: center.lat };
+  }
+
+  private applyRelief(): void {
+    if (!this.styleReady) return;
+    if (this.requestedRelief === 'off' && this.relief.appliedMode === 'off') return;
+    try {
+      this.relief.apply(this.requestedRelief);
+      // updateRide skips identical state; force the next frame to re-evaluate after a toggle.
+      this.hasRideState = false;
+      this.map.redraw();
+    } catch (e) {
+      this.reliefErrorWarned = true;
+      this.requestedRelief = 'off';
+      console.warn('[relief] apply error', e);
+      this.reliefErrorHandler?.(e);
+    }
   }
 
   /** Override the map canvas resolution (devicePixelRatio) to trade sharpness for frame rate. */

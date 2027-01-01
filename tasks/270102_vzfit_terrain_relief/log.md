@@ -1,0 +1,29 @@
+# log: VZfit地形起伏表示の実験
+
+## 実行記録
+
+| 日付 | 内容 | 結果 |
+|------|------|------|
+| 2027-01-02 | 根本さん「やってみよう。現在うまく動いている環境は壊さずに、切り替えられるように」「実験の段階についても神々で分けて複数の目線で検討」→ タスク作成、6神を読み取り専用で並列招集 | 6神相談開始 |
+| 2027-01-02 | 6神全員受領。詳細は `design.md`。要点: 既知のzoom24.7崩壊履歴、DEMはAWS Terrain Tiles Terrarium、`tileSize:256`/`maxzoom`必須、新キー`vzfit.relief.v1`、ReliefController分離、情景限定、失敗時自動OFF、SW/quicksave/scenery不変、Stage0→1→2→3の段階、性能合格ライン | 設計確定 |
+| 2027-01-02 | Stage 0: typecheck PASS、238件/23ファイル PASS、build PASSのベースライン記録 | 完了 |
+| 2027-01-02 | Stage 1/2実装: `src/relief.ts`（型・保存・resolve・hillshade挿入位置・ReliefController・DEM probe）、`quality.ts` relief-除外、`map.ts` 配線、`main.ts`/`index.html` の視点パネル「起伏（実験）」（OFF/陰影/起伏、既定OFF、情景限定、probe、失敗ラッチ、シンプル切替でOFF）、README/MAC_SETUP更新 | 実装完了 |
+| 2027-01-02 | 検証: typecheck PASS、254件/24ファイル PASS（既存238不変＋relief16件）、build PASS、health 5/5 PASS | PASS |
+| 2027-01-02 | ブラウザ（dev 5173）実測: 起動時 relief=null・DEMリクエスト0。情景モードで陰影ON→raster-demソース/hillshadeレイヤ追加・status「陰影を表示中」・localStorage hillshade。起伏ON→terrain `{source:'relief-dem',exaggeration:0.35}`・hillshade層削除・status「起伏を表示中」。OFF→source/layer/terrain null・localStorage off。シンプル切替→自動OFF・ボタンdisabled・「情景モードで使えます」。スクリーンショット取得。新規コンソールエラー0（既知8765のみ）。テスト後localStorage reliefキー削除・mapMode元のsceneryへ復元 | PASS |
+| 2027-01-02 | 未実施: 走行中の定量性能計測（fps/p95/longtask/GPUメモリ）、坂ルートでの視覚確認、DEMブロック/オフラインの実ブラウザ確認、Mac実機。Stage3の採否判断は次段階 | 残課題 |
+
+## 判断の軌跡
+
+| 論点 | 選んだ案 | 捨てた案 | 理由 |
+|------|---------|---------|------|
+| 既定と隔離 | 既定OFF・`vzfit.relief.v1`・情景限定・OFF時はrelief API呼び出し0 | 既存mapModeキーに3値追加／既定ON | 既存環境を壊さず、未知値OFFでロールバック可能にするため |
+| DEMソース | AWS Terrain Tiles Terrarium z14、256px、`tileSize:256`/`maxzoom`明示 | 地理院直接／MapLibre demo／Nextzen | キー不要・CORS・名古屋実測・NAスパイクなし。地理院は独自符号化で直接不可 |
+| 併用 | terrain時はhillshade層を外す排他 | 同一ソースでhillshade+terrain併用 | MapLibreが同一ソース併用を警告し別ソース推奨のため。二重取得も避ける |
+| 安全性 | ON時probe、失敗・エラーで自動OFF＋理由表示、SW/quicksave/scenery不変 | DEMをSWキャッシュ／失敗無視 | 既存キャッシュ・オフライン・走行を守る。DEMキャッシュは別課題 |
+| 段階 | 本タスクでStage1/2を既定OFFで用意し、Stage3の定量性能・体感評価は次段階 | 走行フルterrainを既定ON | 既知の崩壊・RTT負荷・カメラ眼高リスクのため、明示ONで比較しOFFで即戻せる状態にする |
+
+## Hayato最終ゲート
+
+| 日付 | 判定 | 内容 |
+|------|------|------|
+| 2027-01-02 | PASS | 4点: 仕様逸脱PASS（既定OFF・新キー`vzfit.relief.v1`・情景限定・SW/quicksave/scenery/既存238件不変）／バグ致命傷PASS（254件/24ファイル・typecheck再実行一致、ReliefController順序・冪等・ロールバック・他terrain不干渉・エラー自動OFF確認）／手続きPASS（6神並列→Stage設計→実装→検証→ブラウザ実測、残課題明記）／軌跡PASS（design.mdを6神統合・確定版へ更新、Hermes結論と確定方針10項目・Stage3評価項目を反映）。非致命注記: 保存terrainのリロード時はprobe未経由で直接適用（エラーハンドラで自動OFFに収束）、切替probe中の旧effective表示。commit/push→SCへ |

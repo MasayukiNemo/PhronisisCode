@@ -70,6 +70,14 @@ import {
 } from './free_ride';
 import { isMapMode, loadMapMode, saveMapMode, type MapMode } from './scenery';
 import {
+  isReliefMode,
+  loadRelief,
+  probeReliefTile,
+  resolveRelief,
+  saveRelief,
+  type ReliefMode,
+} from './relief';
+import {
   isMapQuality,
   isRideFps,
   loadMapQuality,
@@ -194,6 +202,7 @@ const els = {
   btnQuit: $<HTMLButtonElement>('btn-quit'),
   freePause: $('free-pause'),
   freePauseBackdrop: $('free-pause-backdrop'),
+  reliefStatus: $('relief-status'),
   btnFreeResume: $<HTMLButtonElement>('btn-free-resume'),
   btnFreeEnd: $<HTMLButtonElement>('btn-free-end'),
   btnFreeCruise: $<HTMLButtonElement>('btn-free-cruise'),
@@ -601,6 +610,14 @@ function readCamInputs(): void {
 }
 
 let mapMode: MapMode = loadMapMode();
+let reliefRequested: ReliefMode = loadRelief();
+if (mapMode !== 'scenery' && reliefRequested !== 'off') {
+  reliefRequested = 'off';
+  saveRelief('off');
+}
+let reliefFailed = false;
+let reliefProbing = false;
+let reliefProbeToken = 0;
 let mapQuality: MapQuality = loadMapQuality();
 let developmentM: number = loadDevelopment();
 /** Smoothed grade used for horizon/pitch/zoom cues. */
@@ -710,6 +727,17 @@ function setMapMode(mode: MapMode): void {
   mapView.setMode(mode);
   saveMapMode(mode);
   updateMapModeButtons();
+  if (mapMode !== 'scenery') {
+    reliefProbeToken++;
+    reliefProbing = false;
+    reliefFailed = false;
+    if (reliefRequested !== 'off') {
+      reliefRequested = 'off';
+      saveRelief('off');
+    }
+  }
+  syncReliefToMap();
+  updateReliefButtons();
 }
 
 for (const btn of mapModeButtons) {
@@ -718,6 +746,98 @@ for (const btn of mapModeButtons) {
     if (isMapMode(mode)) setMapMode(mode);
   });
 }
+
+const reliefButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-relief]'));
+
+function effectiveRelief(): ReliefMode {
+  return resolveRelief(reliefRequested, { mapMode, failed: reliefFailed }).effective;
+}
+
+function updateReliefButtons(): void {
+  const effective = effectiveRelief();
+  const disabled = mapMode !== 'scenery';
+  for (const btn of reliefButtons) {
+    const active = btn.dataset.relief === effective;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+    btn.disabled = disabled;
+  }
+  els.reliefStatus.textContent =
+    mapMode !== 'scenery'
+      ? '情景モードで使えます'
+      : reliefProbing
+        ? '起伏データを読み込み中…'
+        : reliefFailed
+          ? '起伏データを取得できませんでした。地図はそのまま使えます（通信を確認してください）'
+          : effective === 'hillshade'
+            ? '陰影を表示中（実験・見た目のみ）'
+            : effective === 'terrain'
+              ? '起伏を表示中（実験・見た目のみ）'
+              : '';
+}
+
+function syncReliefToMap(): void {
+  mapView.setRelief(effectiveRelief());
+}
+
+async function setReliefMode(mode: ReliefMode): Promise<void> {
+  if (mapMode !== 'scenery') {
+    updateReliefButtons();
+    return;
+  }
+  reliefProbeToken++;
+  const token = reliefProbeToken;
+  reliefProbing = false;
+  if (mode === 'off') {
+    reliefFailed = false;
+    reliefRequested = 'off';
+    saveRelief('off');
+    syncReliefToMap();
+    updateReliefButtons();
+    return;
+  }
+  if (mode === reliefRequested && !reliefFailed) {
+    updateReliefButtons();
+    return;
+  }
+  reliefFailed = false;
+  reliefProbing = true;
+  updateReliefButtons();
+  const center = mapView.getCenter();
+  const ok = await probeReliefTile(center.lon, center.lat);
+  if (token !== reliefProbeToken) return;
+  reliefProbing = false;
+  if (!ok) {
+    reliefFailed = true;
+    reliefRequested = 'off';
+    saveRelief('off');
+    syncReliefToMap();
+    updateReliefButtons();
+    return;
+  }
+  reliefFailed = false;
+  reliefRequested = mode;
+  saveRelief(mode);
+  syncReliefToMap();
+  updateReliefButtons();
+}
+
+for (const btn of reliefButtons) {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.relief;
+    if (isReliefMode(mode)) void setReliefMode(mode);
+  });
+}
+
+mapView.onReliefError(() => {
+  reliefProbeToken++;
+  reliefProbing = false;
+  reliefFailed = true;
+  reliefRequested = 'off';
+  saveRelief('off');
+  syncReliefToMap();
+  updateReliefButtons();
+});
 
 function updatePickButtons(): void {
   for (const btn of pickButtons) {
@@ -2888,6 +3008,8 @@ updatePickButtons();
 updateMapModeButtons();
 updateQualityButtons();
 updateFpsButtons();
+updateReliefButtons();
+syncReliefToMap();
 renderScenarioList();
 renderHistory();
 applyBuilding();
@@ -2905,6 +3027,15 @@ if (import.meta.env.DEV) {
     minimap,
     cam,
     camNow,
+    relief: {
+      getState: () => ({
+        requested: reliefRequested,
+        effective: effectiveRelief(),
+        failed: reliefFailed,
+        probing: reliefProbing,
+      }),
+      setMode: (mode: ReliefMode) => setReliefMode(mode),
+    },
   };
 }
 window.addEventListener('pagehide', () => {
