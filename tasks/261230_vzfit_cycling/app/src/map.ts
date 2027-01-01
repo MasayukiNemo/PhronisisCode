@@ -13,8 +13,8 @@ import { FREE_RIDE, MAP } from './config';
 import type { RoadFeatureLike, RoadTileRef } from './free_ride';
 import { fetchRoadTile, RoadTileHttpError } from './road_tiles';
 import {
-  RELIEF_SOURCE,
   ReliefController,
+  isReliefSource,
   type ReliefMode,
   type ReliefTarget,
 } from './relief';
@@ -248,7 +248,7 @@ export class MapView {
     });
     this.map.on('error', (e) => {
       const sourceId = (e as { sourceId?: string }).sourceId;
-      if (sourceId === RELIEF_SOURCE) {
+      if (isReliefSource(sourceId)) {
         if (!this.reliefErrorWarned) {
           this.reliefErrorWarned = true;
           console.warn('[relief] DEM error', e.error ?? e);

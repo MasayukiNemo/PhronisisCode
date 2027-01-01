@@ -20,8 +20,8 @@
 2. `src/relief.ts`＋`MapView.setRelief`＋`main.ts`の単一トグル。UIは視点パネル「起伏（実験）」のOFF/陰影/起伏。情景モード時のみ有効、シンプルでは無効＋理由、シンプル切替で自動OFF・保存off。
 3. OFF時はMapLibre relief API呼び出し0・DEMリクエスト0・style差分0。`off`初期状態は`applyRelief`早期returnで完全に既存動作のみ。
 4. 採用DEMはAWS Terrain Tiles Terrarium z14、`tileSize:256`、`minzoom:0`、`maxzoom:14`、encoding `terrarium`。`attribution`明記。`relief-hillshade`は建物/道路より前に挿入し走行カリングから除外。
-5. hillshadeとterrainは排他（terrain時はhillshade層を外す）。同一ソース併用のMapLibre警告と二重負荷を避ける。terrain誇張は0.35で開始。
-6. ON時は現在地のDEMタイルを1枚probe（7秒timeout、`image/png`、非空）してから適用。失敗時は`reliefFailed`ラッチで自動OFF＋理由表示、通常地図・走行を継続。適用後のDEMソースエラーも`sourceId===relief-dem`で自動OFF。オフラインはDEM未取得のため自動OFF（SWキャッシュは増やさない）。
+5. hillshade層は常に専用DEMソース`relief-dem-shade`を使い、terrainは`relief-dem`を使う（別ソースでMapLibre警告を回避）。実機で「起伏は感じるが地面がのっぺり」とのフィードバックを受け、terrain時もhillshadeを重ねて地面の陰影を出す（DEMは2系統取得・パース）。terrain誇張は0.35。hillshade単体の誇張は0.65に上げて分かりやすくした。
+6. ON時は現在地のDEMタイルを1枚probe（7秒timeout、`image/png`、非空）してから適用。失敗時は`reliefFailed`ラッチで自動OFF＋理由表示、通常地図・走行を継続。適用後のDEMソースエラーも `isReliefSource(sourceId)`（`relief-dem` / `relief-dem-shade` の両ソース）で自動OFF。オフラインはDEM未取得のため自動OFF（SWキャッシュは増やさない）。
 7. 走行中terrainは明示ON時のみ試せる実験とし、Stage 3で定量性能（fps/p95/longtask/GPUメモリ）・坂ルートでの視覚/マーカー追従/崩壊有無を評価して採否を決める。既定ONにはしない。
 8. フリー走行は物理平坦固定のまま。見た目のみの起伏として明示ON可能だが、注記とREADME/既知の制限に明記する（物理・勾配・速度・獲得標高には不使用）。
 9. クイックセーブには保存しない。画質/FPSは自動変更しない。ミニ地図には適用しない。SW/mapcache/quicksave/scenery/play.bat/依存は不変。
@@ -36,7 +36,7 @@
 
 ## Stage 3 ユーザー実機フィードバック
 - 根本さんが5km「ガーデンふ頭から笠覆寺」（05_4、獲得標高59m目安）で確認: 「なにも問題ない。陰影はよくわからなかった、起伏でも重さをかんじなかった。」
-- 所見: 動作上の問題なし。hillshadeは平地〜低丘陵・走行高zoomでは視覚差が分かりにくい。terrainは体感上の重さなし（自動予備計測のフレーム落ちは体感されず、単発dev計測/環境差の可能性）。既定OFF・情景限定は維持。hillshadeを強化するか廃止/補助扱いにするか、既定を変えるかは次判断。
+- 所見: 動作上の問題なし。hillshadeは平地〜低丘陵・走行高zoomでは視覚差が分かりにくい。terrainは体感上の重さなし（自動予備計測のフレーム落ちは体感されず、単発dev計測/環境差の可能性）。追加フィードバック「起伏に陰影つけるともっとらしくなる？なんとなく起伏は感じるが地面がのっぺりしてる」を受け、terrain時もhillshadeを別DEMソースで併用するよう変更し、hillshade単体もexaggeration 0.45→0.65へ強化。既定OFF・情景限定は維持。
 
 ## Stage 3で残る評価項目
 - 走行中の定量性能（平均fps、p95フレーム間隔、long task、GPU/JSメモリ、DEMタイル数・失敗数）の3回計測

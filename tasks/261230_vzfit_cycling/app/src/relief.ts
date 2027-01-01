@@ -8,6 +8,8 @@ export type ReliefMode = 'off' | 'hillshade' | 'terrain';
 
 export const RELIEF_KEY = 'vzfit.relief.v1';
 export const RELIEF_SOURCE = 'relief-dem';
+/** Hillshade uses a separate DEM source so it can coexist with 3D terrain cleanly. */
+export const RELIEF_SHADE_SOURCE = 'relief-dem-shade';
 export const RELIEF_HILLSHADE_LAYER = 'relief-hillshade';
 export const RELIEF_TILES_URL =
   'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -20,6 +22,10 @@ export type ReliefStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 export function isReliefMode(v: unknown): v is ReliefMode {
   return v === 'off' || v === 'hillshade' || v === 'terrain';
+}
+
+export function isReliefSource(id: string | undefined): boolean {
+  return id === RELIEF_SOURCE || id === RELIEF_SHADE_SOURCE;
 }
 
 function defaultStorage(): ReliefStorage | null {
@@ -117,14 +123,14 @@ export function reliefHillshadeLayerSpec(): ReliefLayerSpec {
   return {
     id: RELIEF_HILLSHADE_LAYER,
     type: 'hillshade',
-    source: RELIEF_SOURCE,
+    source: RELIEF_SHADE_SOURCE,
     paint: {
-      'hillshade-exaggeration': 0.45,
+      'hillshade-exaggeration': 0.65,
       'hillshade-illumination-direction': 315,
       'hillshade-illumination-altitude': 45,
-      'hillshade-shadow-color': '#1c2a3a',
-      'hillshade-highlight-color': '#fff6e5',
-      'hillshade-accent-color': '#7f8fa6',
+      'hillshade-shadow-color': '#162436',
+      'hillshade-highlight-color': '#fff7e8',
+      'hillshade-accent-color': '#6f8199',
     },
   };
 }
@@ -167,21 +173,15 @@ export class ReliefController {
     }
     if (mode === this.applied) return;
     try {
-      this.ensureSource();
+      this.ensureSource(RELIEF_SHADE_SOURCE);
       if (mode === 'hillshade') {
         if (this.target.getTerrain()?.source === RELIEF_SOURCE) this.target.setTerrain(null);
-        if (!this.target.hasLayer(RELIEF_HILLSHADE_LAYER)) {
-          this.target.addLayer(
-            reliefHillshadeLayerSpec(),
-            pickHillshadeBeforeId(this.target.getLayers()),
-          );
-          this.ownsLayer = true;
-        }
+        if (this.target.hasSource(RELIEF_SOURCE)) this.target.removeSource(RELIEF_SOURCE);
+        this.ensureHillshadeLayer();
       } else {
-        if (this.target.hasLayer(RELIEF_HILLSHADE_LAYER)) {
-          this.target.removeLayer(RELIEF_HILLSHADE_LAYER);
-          this.ownsLayer = false;
-        }
+        this.ensureSource(RELIEF_SOURCE);
+        // Shading is what makes low-exaggeration terrain read as a real ground surface.
+        this.ensureHillshadeLayer();
         if (this.target.getTerrain()?.source !== RELIEF_SOURCE) {
           this.target.setTerrain({
             source: RELIEF_SOURCE,
@@ -201,11 +201,20 @@ export class ReliefController {
     }
   }
 
-  private ensureSource(): void {
-    if (!this.target.hasSource(RELIEF_SOURCE)) {
-      this.target.addSource(RELIEF_SOURCE, reliefSourceSpec());
+  private ensureSource(id: string): void {
+    if (!this.target.hasSource(id)) {
+      this.target.addSource(id, reliefSourceSpec());
       this.ownsSource = true;
     }
+  }
+
+  private ensureHillshadeLayer(): void {
+    if (this.target.hasLayer(RELIEF_HILLSHADE_LAYER)) return;
+    this.target.addLayer(
+      reliefHillshadeLayerSpec(),
+      pickHillshadeBeforeId(this.target.getLayers()),
+    );
+    this.ownsLayer = true;
   }
 
   private clear(): void {
@@ -213,6 +222,9 @@ export class ReliefController {
     if (terrain && terrain.source === RELIEF_SOURCE) this.target.setTerrain(null);
     if (this.target.hasLayer(RELIEF_HILLSHADE_LAYER)) {
       this.target.removeLayer(RELIEF_HILLSHADE_LAYER);
+    }
+    if (this.target.hasSource(RELIEF_SHADE_SOURCE)) {
+      this.target.removeSource(RELIEF_SHADE_SOURCE);
     }
     if (this.target.hasSource(RELIEF_SOURCE)) {
       this.target.removeSource(RELIEF_SOURCE);

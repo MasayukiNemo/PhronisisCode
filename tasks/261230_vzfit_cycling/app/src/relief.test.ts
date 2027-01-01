@@ -3,11 +3,13 @@ import {
   RELIEF_EXAGGERATION,
   RELIEF_HILLSHADE_LAYER,
   RELIEF_KEY,
+  RELIEF_SHADE_SOURCE,
   RELIEF_SOURCE,
   RELIEF_TILE_MAXZOOM,
   RELIEF_TILES_URL,
   ReliefController,
   isReliefMode,
+  isReliefSource,
   loadRelief,
   pickHillshadeBeforeId,
   probeReliefTile,
@@ -148,8 +150,11 @@ describe('relief specs', () => {
     const layer = reliefHillshadeLayerSpec();
     expect(layer.id).toBe(RELIEF_HILLSHADE_LAYER);
     expect(layer.type).toBe('hillshade');
-    expect(layer.source).toBe(RELIEF_SOURCE);
+    expect(layer.source).toBe(RELIEF_SHADE_SOURCE);
     expect(layer.paint['hillshade-exaggeration']).toBeGreaterThan(0);
+    expect(isReliefSource(RELIEF_SOURCE)).toBe(true);
+    expect(isReliefSource(RELIEF_SHADE_SOURCE)).toBe(true);
+    expect(isReliefSource('openmaptiles')).toBe(false);
   });
 
   it('places hillshade before buildings/roads and falls back to top', () => {
@@ -178,50 +183,38 @@ describe('ReliefController', () => {
     expect(controller.appliedMode).toBe('off');
   });
 
-  it('applies hillshade with source then layer, idempotently, without terrain', () => {
+  it('applies hillshade with its own DEM source then layer, idempotently, without terrain', () => {
     const target = makeTarget();
     const controller = new ReliefController(target);
     controller.apply('hillshade');
     expect(target.calls).toEqual([
-      `addSource:${RELIEF_SOURCE}`,
+      `addSource:${RELIEF_SHADE_SOURCE}`,
       `addLayer:${RELIEF_HILLSHADE_LAYER}:building`,
     ]);
     expect(target.terrain).toBeNull();
+    expect(target.sources.has(RELIEF_SOURCE)).toBe(false);
     const before = [...target.calls];
     controller.apply('hillshade');
     expect(target.calls).toEqual(before);
   });
 
-  it('switches hillshade to terrain by removing the layer and setting terrain', () => {
+  it('adds terrain plus shaded hillshade from a separate DEM source', () => {
     const target = makeTarget();
     const controller = new ReliefController(target);
     controller.apply('hillshade');
     target.calls.length = 0;
     controller.apply('terrain');
     expect(target.calls).toEqual([
-      `removeLayer:${RELIEF_HILLSHADE_LAYER}`,
+      `addSource:${RELIEF_SOURCE}`,
       `setTerrain:${RELIEF_SOURCE}:${RELIEF_EXAGGERATION}`,
     ]);
     expect(target.sources.has(RELIEF_SOURCE)).toBe(true);
-    expect(target.layers.size).toBe(0);
+    expect(target.sources.has(RELIEF_SHADE_SOURCE)).toBe(true);
+    expect(target.layers.has(RELIEF_HILLSHADE_LAYER)).toBe(true);
     expect(target.terrain).toEqual({ source: RELIEF_SOURCE, exaggeration: RELIEF_EXAGGERATION });
   });
 
-  it('switches terrain back to hillshade by clearing terrain before adding the layer', () => {
-    const target = makeTarget();
-    const controller = new ReliefController(target);
-    controller.apply('terrain');
-    target.calls.length = 0;
-    controller.apply('hillshade');
-    expect(target.calls).toEqual([
-      'setTerrain:null',
-      `addLayer:${RELIEF_HILLSHADE_LAYER}:building`,
-    ]);
-    expect(target.terrain).toBeNull();
-    expect(target.sources.has(RELIEF_SOURCE)).toBe(true);
-  });
-
-  it('clears terrain, layer and source in safe order when turning off', () => {
+  it('keeps hillshade shading while terrain is active and removes it only when turning off', () => {
     const target = makeTarget();
     const controller = new ReliefController(target);
     controller.apply('hillshade');
@@ -229,21 +222,49 @@ describe('ReliefController', () => {
     controller.apply('off');
     expect(target.calls).toEqual([
       `removeLayer:${RELIEF_HILLSHADE_LAYER}`,
+      `removeSource:${RELIEF_SHADE_SOURCE}`,
+    ]);
+    expect(target.sources.size).toBe(0);
+    expect(target.layers.size).toBe(0);
+  });
+
+  it('switches terrain back to hillshade by clearing terrain and dropping the terrain source', () => {
+    const target = makeTarget();
+    const controller = new ReliefController(target);
+    controller.apply('terrain');
+    expect(target.layers.has(RELIEF_HILLSHADE_LAYER)).toBe(true);
+    target.calls.length = 0;
+    controller.apply('hillshade');
+    expect(target.calls).toEqual([
+      'setTerrain:null',
+      `removeSource:${RELIEF_SOURCE}`,
+    ]);
+    expect(target.terrain).toBeNull();
+    expect(target.sources.has(RELIEF_SHADE_SOURCE)).toBe(true);
+    expect(target.layers.has(RELIEF_HILLSHADE_LAYER)).toBe(true);
+  });
+
+  it('clears terrain, hillshade layer and both DEM sources in safe order when turning off', () => {
+    const target = makeTarget();
+    const controller = new ReliefController(target);
+    controller.apply('terrain');
+    expect(target.calls).toEqual([
+      `addSource:${RELIEF_SHADE_SOURCE}`,
+      `addSource:${RELIEF_SOURCE}`,
+      `addLayer:${RELIEF_HILLSHADE_LAYER}:building`,
+      `setTerrain:${RELIEF_SOURCE}:${RELIEF_EXAGGERATION}`,
+    ]);
+    target.calls.length = 0;
+    controller.apply('off');
+    expect(target.calls).toEqual([
+      'setTerrain:null',
+      `removeLayer:${RELIEF_HILLSHADE_LAYER}`,
+      `removeSource:${RELIEF_SHADE_SOURCE}`,
       `removeSource:${RELIEF_SOURCE}`,
     ]);
     expect(target.sources.size).toBe(0);
     expect(target.layers.size).toBe(0);
-
-    const target2 = makeTarget();
-    const controller2 = new ReliefController(target2);
-    controller2.apply('terrain');
-    target2.calls.length = 0;
-    controller2.apply('off');
-    expect(target2.calls).toEqual([
-      'setTerrain:null',
-      `removeSource:${RELIEF_SOURCE}`,
-    ]);
-    expect(controller2.appliedMode).toBe('off');
+    expect(controller.appliedMode).toBe('off');
   });
 
   it('ignores a terrain owned by something else when clearing', () => {
@@ -264,6 +285,19 @@ describe('ReliefController', () => {
     expect(() => controller.apply('hillshade')).toThrow('addLayer failed');
     expect(controller.appliedMode).toBe('off');
     expect(target.sources.size).toBe(0);
+  });
+
+  it('cleans up the terrain source too when terrain apply fails after adding it', () => {
+    const target = makeTarget();
+    const controller = new ReliefController(target);
+    controller.apply('hillshade');
+    target.setTerrain = () => {
+      throw new Error('terrain failed');
+    };
+    expect(() => controller.apply('terrain')).toThrow('terrain failed');
+    expect(controller.appliedMode).toBe('off');
+    expect(target.sources.size).toBe(0);
+    expect(target.layers.size).toBe(0);
   });
 });
 

@@ -14,7 +14,7 @@
 ## 実装した実験機能（Stage 0〜2）
 - 既定OFF・新規キー `vzfit.relief.v1`（`off`/`hillshade`/`terrain`、未設定・不正・例外は`off`）。既存キーは不変。
 - 走行中の「視点」パネルに「起伏（実験）: OFF / 陰影 / 起伏」を追加。情景モード時のみ有効（シンプルでは無効＋理由表示、シンプルへ切替で自動OFF）。フリー走行でも見た目のみの実験として選べるが、物理は平坦固定のまま（注記表示）。
-- 陰影=hillshadeレイヤ（`relief-hillshade`、建物/道路の下、走行カリング除外）。起伏=terrain（AWS Terrarium z14、exaggeration 0.35、hillshade層は排外）。
+- 陰影=hillshadeレイヤ（`relief-hillshade`、建物/道路の下、走行カリング除外、別DEMソース`relief-dem-shade`）。起伏=terrain（AWS Terrarium z14、exaggeration 0.35）＋同じhillshade層を別DEMソースで併用（地面ののっぺり感対策。DEMは2系統取得・パース、MapLibreの同一ソース併用警告を回避）。
 - ON時に現在地のDEMタイルを1枚probe（Content-Type/PNG/非空/7秒）してから適用。失敗・オフライン・ソースエラー時は自動OFF＋理由メッセージで通常地図継続。DEMは `s3.amazonaws.com/elevation-tiles-prod` のみ、SWは触らず新しいキャッシュも作らない。
 - MapViewは要求状態を保持してstyle load後に適用・解除。`setTerrain(null)`→層削除→ソース削除の順を保証、`hasRideState=false`＋`redraw()`で停車中トグルも反映。エラーはsourceId一致時のみ1回warn＋通知。
 - 既存のscenery.ts/quicksave.ts/sw.js/mapcache.ts/play.bat/依存は不変。
@@ -25,11 +25,11 @@
 |------|---------|---------|------|
 | 既定と隔離 | 既定OFF、`vzfit.relief.v1` の別キー、情景限定、OFF時はrelief API呼び出し0 | 既存mapModeキーに3値追加／既定ON | 既存ユーザーの表示・保存・SWを一切変えず、未知値はOFFに丸めてロールバック可能にするため |
 | DEMソース | AWS Terrain Tiles Terrarium z14、256px、tileSize256必須、maxzoom14 | 地理院dem_png直接／MapLibre demo（名古屋404）/Nextzen（APIキー） | CORS `*`・キー不要・名古屋実測あり・NAスパイクなし。地理院は独自符号化でMapLibre直接不可 |
-| 適用対象 | 情景モード、OFF/陰影/起伏の3値、terrain時はhillshade層を外す | シンプルでも有効／hillshadeとterrainを同一ソース併用 | シンプルの地平・既存表示を守る。同一ソースのhillshade+terrainはMapLibreが別ソース推奨の警告を出すため排外にした |
+| 適用対象 | 情景モード、OFF/陰影/起伏の3値、起伏時はterrain＋hillshadeを別DEMソースで併用 | シンプルでも有効／hillshadeとterrainを同一ソース併用／起伏時はhillshadeなし | シンプルの地平・既存表示を守る。同一ソース併用はMapLibreが別ソース推奨の警告を出すため別ソースにし、実機で「地面がのっぺり」との声を受けて起伏時も陰影を重ねるようにした |
 | 安全性 | ON時probe→失敗/オフライン/エラーで自動OFF＋通常表示継続、SW/quicksave/scenery不変、停車中再描画保証 | DEMのSWキャッシュ追加／失敗を無視して継続 | 既存キャッシュ・走行・オフラインを壊さない。DEMキャッシュは容量・SW v4の別課題にする |
 | 実験段階 | Stage0基盤→Stage1 hillshade→Stage2 terrain低誇張（本タスクで実装・既定OFF）、Stage3の定量性能/体感評価は次段階 | 走行フルterrainを既定ONで導入 | pitch88/zoom24.7の既知崩壊・RTT/メモリ負荷リスクがあるため、まずユーザーが明示ONで比較・OFFで即復帰できる状態にする |
 
 ## 検証
-- typecheck PASS、テスト254件/24ファイル PASS（既存238件不変＋relief 16件）、build PASS、health 5/5 PASS。
+- typecheck PASS、テスト256件/24ファイル PASS（既存238件不変＋relief 18件）、build PASS、health 5/5 PASS。
 - preview/開発ブラウザ実測: 既定OFFでDEMリクエスト0、ONでAWS DEM取得（hillshade/terrain適用）、OFFでsource/layer/terrain完全解除、シンプル切替で自動OFF＋ボタン無効＋理由表示、地形ONのスクリーンショット取得、新規コンソールエラー0（既知の未起動ブリッジ8765のみ）。
 - 未確認・残課題: 走行中の定量fps/p95/長タスク/GPUメモリの3回計測、坂ルートでの見た目・マーカー追従・ブロック崩壊有無、オフライン/遮断時のブラウザ実測、実機Mac。Stage3の採否は次段階。DEMキャッシュ、SW/PWA対応、Worker化、フリー走行のDEM物理反映は非スコープ。
