@@ -358,9 +358,15 @@ export class MapView {
   }
 
   /** Experimental relief overlay. The caller passes the already resolved effective mode. */
-  setRelief(mode: ReliefMode): void {
+  setRelief(mode: ReliefMode, exaggeration: number): void {
     if (mode !== this.requestedRelief) this.reliefErrorWarned = false;
     this.requestedRelief = mode;
+    try {
+      this.relief.setExaggeration(exaggeration);
+    } catch (e) {
+      console.warn('[relief] exaggeration update failed', e);
+      this.reliefErrorHandler?.(e);
+    }
     if (this.styleReady) this.applyRelief();
   }
 
@@ -1099,11 +1105,16 @@ export class MapView {
       this.lastRideTop = top;
       this.lastRideOffset = riderOffsetPx;
     }
+    const terrainActive = this.map.getTerrain() !== null;
     this.riderMarker?.setLngLat([rider.lon, rider.lat]);
-    if (this.riderSvg && riderOffsetPx !== this.lastRiderOffsetPx) {
-      this.lastRiderOffsetPx = riderOffsetPx;
+    // MapLibre's Marker already projects on the terrain surface. The grade-feel top-padding
+    // counter-shift moves the icon relative to the road; with terrain that reads as floating
+    // above downhill ground, so keep the icon attached to the surface while terrain is active.
+    const iconOffset = terrainActive ? 0 : riderOffsetPx;
+    if (this.riderSvg && iconOffset !== this.lastRiderOffsetPx) {
+      this.lastRiderOffsetPx = iconOffset;
       this.riderSvg.style.transform =
-        Math.abs(riderOffsetPx) < 0.05 ? '' : `translateY(${riderOffsetPx.toFixed(1)}px)`;
+        Math.abs(iconOffset) < 0.05 ? '' : `translateY(${iconOffset.toFixed(1)}px)`;
     }
     // Apply camera and top padding in one jumpTo so padding changes do not trigger two camera
     // applications/event bursts per frame.

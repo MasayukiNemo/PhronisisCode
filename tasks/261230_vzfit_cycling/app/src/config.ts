@@ -93,6 +93,9 @@ export const FREE_RIDE = {
   /** Display/minimap/profile window around the rider (metres). */
   displayBeforeM: 150,
   displayAfterM: 900,
+  /** Free-ride elevation profile: fixed 500 m span, redrawn at right edge or on turn. */
+  profileAfterM: 350,
+  profileRedrawMarginM: 3,
   miniRefreshM: 100,
   /** Tile prefetch concurrency / cache / retry policy. */
   tileConcurrency: 4,

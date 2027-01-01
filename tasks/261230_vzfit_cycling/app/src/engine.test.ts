@@ -137,6 +137,28 @@ describe('RideEngine', () => {
     expect(e.averageCadence).toBeCloseTo(avgCadence, 6);
   });
 
+  it('enables grade for free rides whose initial route is all at sea level', () => {
+    const gradeRoute = buildRoute(
+      [
+        { lon: 139.7, lat: 35.0, ele: 0 },
+        { lon: 139.7, lat: 35.003, ele: 0 },
+      ],
+      'free',
+      'free',
+    );
+    const flat = new RideEngine(gradeRoute);
+    const free = new RideEngine(gradeRoute);
+    flat.update(MODEL.stepSec, 0);
+    expect(flat.grade).toBe(0);
+    free.setElevationAvailable(true);
+    // Later route data (shared in place by free-ride extension) gains a hill.
+    gradeRoute.points[1].ele = 30;
+    free.update(MODEL.stepSec, 0);
+    flat.update(MODEL.stepSec, 0);
+    expect(free.grade).toBeGreaterThan(0);
+    expect(flat.grade).toBe(0);
+  });
+
   it('reuses the sampled position while s is unchanged and refreshes it after moving/reset', () => {
     const e = new RideEngine(shortRoute());
     const p0 = e.position();

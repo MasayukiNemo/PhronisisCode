@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   RELIEF_EXAGGERATION,
+  RELIEF_EXAGGERATION_KEY,
+  RELIEF_EXAGGERATION_MAX,
+  RELIEF_EXAGGERATION_MIN,
   RELIEF_HILLSHADE_LAYER,
   RELIEF_KEY,
   RELIEF_SHADE_SOURCE,
@@ -11,6 +14,8 @@ import {
   isReliefMode,
   isReliefSource,
   loadRelief,
+  loadReliefExaggeration,
+  normalizeReliefExaggeration,
   pickHillshadeBeforeId,
   probeReliefTile,
   reliefHillshadeLayerSpec,
@@ -18,6 +23,7 @@ import {
   reliefTileUrl,
   resolveRelief,
   saveRelief,
+  saveReliefExaggeration,
   type ReliefLayerInfo,
   type ReliefLayerSpec,
   type ReliefSourceSpec,
@@ -120,6 +126,26 @@ describe('relief settings', () => {
     expect(storage.data['vzfit.mapMode.v1']).toBe('scenery');
   });
 
+  it('loads, clamps and saves the terrain exaggeration parameter', () => {
+    expect(loadReliefExaggeration(null)).toBe(RELIEF_EXAGGERATION);
+    expect(loadReliefExaggeration(memoryStorage())).toBe(RELIEF_EXAGGERATION);
+    expect(loadReliefExaggeration(memoryStorage({ [RELIEF_EXAGGERATION_KEY]: '0.8' }))).toBe(0.8);
+    expect(loadReliefExaggeration(memoryStorage({ [RELIEF_EXAGGERATION_KEY]: 'banana' }))).toBe(
+      RELIEF_EXAGGERATION,
+    );
+    expect(loadReliefExaggeration(memoryStorage({ [RELIEF_EXAGGERATION_KEY]: '5' }))).toBe(
+      RELIEF_EXAGGERATION_MAX,
+    );
+    expect(loadReliefExaggeration(memoryStorage({ [RELIEF_EXAGGERATION_KEY]: '0' }))).toBe(
+      RELIEF_EXAGGERATION_MIN,
+    );
+    expect(normalizeReliefExaggeration(NaN)).toBe(RELIEF_EXAGGERATION);
+    const storage = memoryStorage({ 'vzfit.mapMode.v1': 'scenery' });
+    saveReliefExaggeration(0.75, storage);
+    expect(storage.data[RELIEF_EXAGGERATION_KEY]).toBe('0.75');
+    expect(storage.data['vzfit.mapMode.v1']).toBe('scenery');
+  });
+
   it('resolves off > failed > scenery > requested', () => {
     const ctx = (mapMode: MapMode, failed = false) => ({ mapMode, failed });
     expect(resolveRelief('off', ctx('scenery'))).toEqual({ effective: 'off', reason: null });
@@ -151,7 +177,8 @@ describe('relief specs', () => {
     expect(layer.id).toBe(RELIEF_HILLSHADE_LAYER);
     expect(layer.type).toBe('hillshade');
     expect(layer.source).toBe(RELIEF_SHADE_SOURCE);
-    expect(layer.paint['hillshade-exaggeration']).toBeGreaterThan(0);
+    expect(layer.paint['hillshade-exaggeration']).toBeGreaterThanOrEqual(0.85);
+    expect(RELIEF_EXAGGERATION).toBeGreaterThanOrEqual(0.5);
     expect(isReliefSource(RELIEF_SOURCE)).toBe(true);
     expect(isReliefSource(RELIEF_SHADE_SOURCE)).toBe(true);
     expect(isReliefSource('openmaptiles')).toBe(false);
@@ -265,6 +292,26 @@ describe('ReliefController', () => {
     expect(target.sources.size).toBe(0);
     expect(target.layers.size).toBe(0);
     expect(controller.appliedMode).toBe('off');
+  });
+
+  it('updates terrain exaggeration live only while terrain is active', () => {
+    const target = makeTarget();
+    const controller = new ReliefController(target);
+    controller.setExaggeration(0.9);
+    expect(target.calls).toEqual([]);
+    controller.apply('terrain');
+    expect(target.terrain).toEqual({ source: RELIEF_SOURCE, exaggeration: 0.9 });
+    target.calls.length = 0;
+    controller.setExaggeration(0.65);
+    expect(target.calls).toEqual([`setTerrain:${RELIEF_SOURCE}:0.65`]);
+    expect(target.terrain).toEqual({ source: RELIEF_SOURCE, exaggeration: 0.65 });
+    target.calls.length = 0;
+    controller.setExaggeration(0.65);
+    expect(target.calls).toEqual([]);
+    controller.apply('hillshade');
+    target.calls.length = 0;
+    controller.setExaggeration(0.3);
+    expect(target.calls).toEqual([]);
   });
 
   it('ignores a terrain owned by something else when clearing', () => {

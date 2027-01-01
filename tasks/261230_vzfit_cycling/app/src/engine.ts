@@ -19,7 +19,7 @@ export interface RideEngineState {
 /** Ride simulation: cadence in, distance along the route out. */
 export class RideEngine {
   readonly route: RouteData;
-  private readonly hasElevation: boolean;
+  private hasElevation: boolean;
   s = 0;
   v = 0;
   cadence = 0;
@@ -56,6 +56,19 @@ export class RideEngine {
     this.cachedPosS = -1;
     this.cachedPosRevision = -1;
     this.grade = gradeAt(this.route, 0, MODEL.gradeWindowM, MODEL.gradeClamp, this.hasElevation);
+  }
+
+  /** Enable/disable grade from route elevation (free ride with DEM can start at 0 m). */
+  setElevationAvailable(available: boolean): void {
+    if (this.hasElevation === available) return;
+    this.hasElevation = available;
+    this.grade = gradeAt(
+      this.route,
+      this.s,
+      MODEL.gradeWindowM,
+      MODEL.gradeClamp,
+      this.hasElevation,
+    );
   }
 
   update(dt: number, rawCadenceRpm: number): void {

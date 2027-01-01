@@ -14,7 +14,11 @@ export const RELIEF_HILLSHADE_LAYER = 'relief-hillshade';
 export const RELIEF_TILES_URL =
   'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 export const RELIEF_TILE_MAXZOOM = 14;
-export const RELIEF_EXAGGERATION = 0.35;
+export const RELIEF_EXAGGERATION = 0.5;
+export const RELIEF_EXAGGERATION_KEY = 'vzfit.reliefExaggeration.v1';
+export const RELIEF_EXAGGERATION_MIN = 0.1;
+export const RELIEF_EXAGGERATION_MAX = 1;
+export const RELIEF_EXAGGERATION_STEP = 0.05;
 export const RELIEF_ATTRIBUTION =
   'Terrain Tiles: Mapzen/Tilezen (AWS Open Data); Data: SRTM/USGS, GMTED2010, ETOPO1';
 
@@ -52,6 +56,41 @@ export function saveRelief(mode: ReliefMode, storage: ReliefStorage | null = def
     storage.setItem(RELIEF_KEY, mode);
   } catch {
     /* ignore storage errors (private mode / quota) */
+  }
+}
+
+export function normalizeReliefExaggeration(value: unknown): number {
+  const n =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+        ? Number(value)
+        : NaN;
+  if (!Number.isFinite(n)) return RELIEF_EXAGGERATION;
+  const clamped = Math.max(RELIEF_EXAGGERATION_MIN, Math.min(RELIEF_EXAGGERATION_MAX, n));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function loadReliefExaggeration(
+  storage: ReliefStorage | null = defaultStorage(),
+): number {
+  if (!storage) return RELIEF_EXAGGERATION;
+  try {
+    return normalizeReliefExaggeration(storage.getItem(RELIEF_EXAGGERATION_KEY));
+  } catch {
+    return RELIEF_EXAGGERATION;
+  }
+}
+
+export function saveReliefExaggeration(
+  value: number,
+  storage: ReliefStorage | null = defaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(RELIEF_EXAGGERATION_KEY, String(normalizeReliefExaggeration(value)));
+  } catch {
+    /* ignore storage errors */
   }
 }
 
@@ -125,12 +164,12 @@ export function reliefHillshadeLayerSpec(): ReliefLayerSpec {
     type: 'hillshade',
     source: RELIEF_SHADE_SOURCE,
     paint: {
-      'hillshade-exaggeration': 0.65,
+      'hillshade-exaggeration': 0.85,
       'hillshade-illumination-direction': 315,
       'hillshade-illumination-altitude': 45,
-      'hillshade-shadow-color': '#162436',
-      'hillshade-highlight-color': '#fff7e8',
-      'hillshade-accent-color': '#6f8199',
+      'hillshade-shadow-color': '#0e1b2b',
+      'hillshade-highlight-color': '#fff9ee',
+      'hillshade-accent-color': '#5f728c',
     },
   };
 }
@@ -155,6 +194,7 @@ export interface ReliefTarget {
 
 export class ReliefController {
   private applied: ReliefMode = 'off';
+  private exaggerate = RELIEF_EXAGGERATION;
   private ownsSource = false;
   private ownsLayer = false;
 
@@ -162,6 +202,20 @@ export class ReliefController {
 
   get appliedMode(): ReliefMode {
     return this.applied;
+  }
+
+  get exaggeration(): number {
+    return this.exaggerate;
+  }
+
+  /** Update terrain exaggeration; applies live only while terrain is active. */
+  setExaggeration(value: number): void {
+    const ex = normalizeReliefExaggeration(value);
+    if (ex === this.exaggerate) return;
+    this.exaggerate = ex;
+    if (this.applied === 'terrain' && this.target.getTerrain()?.source === RELIEF_SOURCE) {
+      this.target.setTerrain({ source: RELIEF_SOURCE, exaggeration: this.exaggerate });
+    }
   }
 
   apply(mode: ReliefMode): void {
@@ -182,10 +236,13 @@ export class ReliefController {
         this.ensureSource(RELIEF_SOURCE);
         // Shading is what makes low-exaggeration terrain read as a real ground surface.
         this.ensureHillshadeLayer();
-        if (this.target.getTerrain()?.source !== RELIEF_SOURCE) {
+        if (
+          this.target.getTerrain()?.source !== RELIEF_SOURCE ||
+          this.target.getTerrain()?.exaggeration !== this.exaggerate
+        ) {
           this.target.setTerrain({
             source: RELIEF_SOURCE,
-            exaggeration: RELIEF_EXAGGERATION,
+            exaggeration: this.exaggerate,
           });
         }
       }

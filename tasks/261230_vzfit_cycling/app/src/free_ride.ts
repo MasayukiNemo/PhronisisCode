@@ -28,10 +28,16 @@ export type RoadFeatureLike = {
   tile?: { z?: number; x?: number; y?: number } | null;
 };
 
+export type ElevationAt = (lon: number, lat: number) => number | null;
+
 export interface GraphNode {
   id: number;
   lon: number;
   lat: number;
+  /** Terrain elevation in meters (DEM) when free-ride DEM elevation is enabled; otherwise 0. */
+  ele: number;
+  /** False when DEM was unavailable at node creation (coordinate fallback is used instead of 0 m). */
+  eleKnown: boolean;
   layer: number;
   brunnel: string;
   /** True when this node was a first/last point of at least one road line. */
@@ -232,8 +238,8 @@ function isTruthyFlag(v: unknown): boolean {
   return false;
 }
 
-function nodePoint(node: GraphNode): TrackPoint {
-  return { lon: node.lon, lat: node.lat, ele: 0 };
+function nodePoint(node: GraphNode, fallbackEle = 0): TrackPoint {
+  return { lon: node.lon, lat: node.lat, ele: node.eleKnown ? node.ele : fallbackEle };
 }
 
 function geometryLines(geometry: RoadFeatureLike['geometry']): Array<Array<[number, number]>> | null {
@@ -274,6 +280,8 @@ function featureSignature(f: RoadFeatureLike): string {
 
 /** Local graph of major roads (primary/secondary/tertiary/trunk), built incrementally. */
 export class MainRoadGraph {
+  constructor(private readonly elevationAt: ElevationAt | null = null) {}
+
   readonly nodes: GraphNode[] = [];
   private readonly grid = new Map<string, number[]>();
   private readonly edgeGrid = new Map<string, Set<GraphEdge>>();
@@ -657,10 +665,15 @@ export class MainRoadGraph {
     const cy = Math.floor(lat / CELL_LAT);
     const cx = Math.floor(lon / CELL_LON);
     const id = this.nodes.length;
+    const sampled = this.elevationAt ? this.elevationAt(lon, lat) : 0;
+    const eleKnown =
+      !this.elevationAt || (sampled !== null && Number.isFinite(sampled));
     const node: GraphNode = {
       id,
       lon,
       lat,
+      ele: eleKnown ? (sampled as number) : 0,
+      eleKnown,
       layer,
       brunnel,
       endpoint: isEndpoint,
@@ -920,7 +933,7 @@ function segmentKey(a: number, b: number): string {
 }
 
 export class FreeRider {
-  readonly graph = new MainRoadGraph();
+  readonly graph: MainRoadGraph;
   private routeData: RouteData | null = null;
   private pathEdges: PlannedEdge[] = [];
   private readonly choiceByNode = new Map<number, BranchDirection>();
@@ -933,13 +946,47 @@ export class FreeRider {
   private uturnStreak = 0;
   private uturnBlocked = false;
 
+  private readonly elevationAt: ElevationAt | null;
+
   constructor(
     private readonly startPoint: LonLat,
     private readonly startSnapM = FREE_RIDE.startSnapM,
-  ) {}
+    elevationAt: ElevationAt | null = null,
+  ) {
+    this.elevationAt = elevationAt;
+    this.graph = new MainRoadGraph(elevationAt);
+  }
 
   get route(): RouteData | null {
     return this.routeData;
+  }
+
+  /** Resolve elevation at append time; missing DEM falls back to the previous point (no 0 m cliff). */
+  private pointForNode(node: GraphNode, fallbackEle = 0): TrackPoint {
+    if (this.elevationAt) {
+      const sampled = this.elevationAt(node.lon, node.lat);
+      if (sampled !== null && Number.isFinite(sampled)) {
+        node.ele = sampled;
+        node.eleKnown = true;
+      }
+    }
+    return nodePoint(node, fallbackEle);
+  }
+
+  /** True when the planned path turns by at least minDeg at a vertex crossed in (fromS, toS]. */
+  crossedTurnBetween(fromS: number, toS: number, minDeg = 35): boolean {
+    if (this.pathEdges.length < 2 || !(toS > fromS)) return false;
+    for (let i = 0; i + 1 < this.pathEdges.length; i++) {
+      const a = this.pathEdges[i];
+      const b = this.pathEdges[i + 1];
+      if (a.toNode !== b.fromNode) continue;
+      const at = a.endS;
+      if (!(at > fromS + 1e-6 && at <= toS + 1e-6)) continue;
+      let delta = Math.abs(b.edge.bearing - a.edge.bearing) % 360;
+      if (delta > 180) delta = 360 - delta;
+      if (delta >= minDeg) return true;
+    }
+    return false;
   }
 
   get plannedEdges(): readonly PlannedEdge[] {
@@ -989,7 +1036,7 @@ export class FreeRider {
     );
     if (nodeId === null) return false;
 
-    const points: TrackPoint[] = [nodePoint(this.graph.node(nodeId))];
+    const points: TrackPoint[] = [this.pointForNode(this.graph.node(nodeId))];
     const edges: Array<{ edge: GraphEdge; fromNode: number; toNode: number }> = [];
     let current = nodeId;
     let prevNode: number | null = null;
@@ -1000,7 +1047,7 @@ export class FreeRider {
       if (!edge) break;
       const toNode = edge.to;
       const dest = this.graph.node(toNode);
-      points.push(nodePoint(dest));
+      points.push(this.pointForNode(dest, points[points.length - 1].ele));
       edges.push({ edge, fromNode: current, toNode });
       distance += edge.lengthM;
       prevNode = current;
@@ -1017,7 +1064,7 @@ export class FreeRider {
     }
     if (route.total < minDistanceM) return false;
     route.openEnded = true;
-    route.elevationFetched = false;
+    route.elevationFetched = this.elevationAt !== null;
     this.routeData = route;
     this.traversedSegments.clear();
     this.pathEdges = edges.map((item, index) => {
@@ -1044,7 +1091,8 @@ export class FreeRider {
     const route = this.routeData;
     if (!route) throw new Error('フリー走行が開始されていません');
     const startS = route.total;
-    appendRoutePoints(route, [nodePoint(this.graph.node(toNode))]);
+    const fallbackEle = route.points[route.points.length - 1]?.ele ?? 0;
+    appendRoutePoints(route, [this.pointForNode(this.graph.node(toNode), fallbackEle)]);
     const endS = route.total;
     const planned: PlannedEdge = { edge, fromNode, toNode, startS, endS };
     this.pathEdges.push(planned);

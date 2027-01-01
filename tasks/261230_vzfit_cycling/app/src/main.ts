@@ -23,6 +23,14 @@ import {
   type HistoryEntry,
 } from './history';
 import { MapView } from './map';
+import { DemTileCache, demTilesAroundPoint, densifyRouteWithDem } from './dem_tiles';
+import {
+  FREE_TURN_MIN_DEG,
+  freeProfileWindowAt,
+  initialFreeProfileWindow,
+  nextFreeProfileWindow,
+  type FreeProfileWindow,
+} from './free_profile';
 import {
   cachedMapTileCount,
   loadMapCacheStatus,
@@ -37,8 +45,14 @@ import {
   stepMiniZoom,
   type MiniMapView,
 } from './minimap_model';
-import { createProfile, type ProfileHandle } from './profile';
+import { createProfile, type ProfileHandle, type ProfileOptions } from './profile';
 import { loadStaticRoute, routeBetween } from './routing';
+import {
+  DEFAULT_ROUTE_NAMES,
+  SOURCE_LABEL,
+  buildPauseRideInfo,
+  type RideOrigin,
+} from './ride_info';
 import { SCENARIOS, scenarioViaText, scenariosForKm, type ScenarioDef } from './scenarios';
 import {
   activeCue,
@@ -70,11 +84,17 @@ import {
 } from './free_ride';
 import { isMapMode, loadMapMode, saveMapMode, type MapMode } from './scenery';
 import {
+  RELIEF_EXAGGERATION_MAX,
+  RELIEF_EXAGGERATION_MIN,
+  RELIEF_EXAGGERATION_STEP,
   isReliefMode,
   loadRelief,
+  loadReliefExaggeration,
+  normalizeReliefExaggeration,
   probeReliefTile,
   resolveRelief,
   saveRelief,
+  saveReliefExaggeration,
   type ReliefMode,
 } from './relief';
 import {
@@ -203,10 +223,17 @@ const els = {
   freePause: $('free-pause'),
   freePauseBackdrop: $('free-pause-backdrop'),
   reliefStatus: $('relief-status'),
+  reliefExagg: $<HTMLInputElement>('relief-exagg'),
+  reliefExaggVal: $('relief-exagg-val'),
   btnFreeResume: $<HTMLButtonElement>('btn-free-resume'),
   btnFreeEnd: $<HTMLButtonElement>('btn-free-end'),
   btnFreeCruise: $<HTMLButtonElement>('btn-free-cruise'),
   freePauseCruise: $('free-pause-cruise'),
+  freePauseDesc: $('free-pause-desc'),
+  pauseRouteKind: $('pause-route-kind'),
+  pauseRouteName: $('pause-route-name'),
+  pauseRouteMeta: $('pause-route-meta'),
+  profileRange: $('profile-range'),
   resTitle: $('res-title'),
   resAscentLabel: $('res-ascent-label'),
   resultHint: $('result-hint'),
@@ -234,17 +261,6 @@ const els = {
 };
 
 type Screen = 'setup' | 'ride' | 'result';
-type SourceLabel = Record<RouteData['source'], string>;
-
-const SOURCE_LABEL: SourceLabel = {
-  valhalla: 'Valhalla',
-  brouter: 'BRouter',
-  osrm: 'OSRM',
-  seed: 'サンプル',
-  scenario: 'シナリオ',
-  fallback: '簡易（直線）',
-  free: 'フリー走行',
-};
 
 const DEFAULT_START_POINT: LonLat = { lon: DEFAULT_START.lon, lat: DEFAULT_START.lat };
 const DEFAULT_HINT = '終点をクリック（始点: 田辺通四丁目17付近）';
@@ -265,7 +281,7 @@ let currentAbort: AbortController | null = null;
 
 // Free ride (main-road auto tour).
 let freeMode = false;
-let freePaused = false;
+let ridePaused = false;
 let freeRider: FreeRider | null = null;
 let freeCruiseEnabled: boolean = FREE_RIDE.autoCruiseDefault;
 let freeCadenceMode: FreeCadenceMode = 'off';
@@ -283,17 +299,23 @@ let freeHintUntil = 0;
 let freeLastMiniFrom = -1;
 let freeLastMiniTotal = -1;
 let profileBaseS = 0;
+let freeProfileWindow: FreeProfileWindow | null = null;
 let frameErrorNotified = false;
+let rideOrigin: RideOrigin = { kind: 'generated' };
 let freePrevSetup: {
   route: RouteData | null;
   routeWarning: string | null;
   start: LonLat | null;
   end: LonLat | null;
+  origin: RideOrigin;
 } | null = null;
 let lastRideWasFree = false;
 let freeStarting = false;
 let freeStartToken = 0;
 let freePauseReturnFocus: Element | null = null;
+let freeUsesDem = false;
+let freeStartPoint: LonLat | null = null;
+const freeRideDemCache = new DemTileCache();
 
 // Ride navigation state (compass / current place / turn-by-turn guide).
 let routeCues: RouteCue[] = [];
@@ -618,6 +640,8 @@ if (mapMode !== 'scenery' && reliefRequested !== 'off') {
 let reliefFailed = false;
 let reliefProbing = false;
 let reliefProbeToken = 0;
+let reliefExaggeration = loadReliefExaggeration();
+let reliefExaggRaf = 0;
 let mapQuality: MapQuality = loadMapQuality();
 let developmentM: number = loadDevelopment();
 /** Smoothed grade used for horizon/pitch/zoom cues. */
@@ -762,6 +786,9 @@ function updateReliefButtons(): void {
     btn.setAttribute('aria-pressed', String(active));
     btn.disabled = disabled;
   }
+  els.reliefExagg.value = reliefExaggeration.toFixed(2);
+  els.reliefExaggVal.textContent = reliefExaggeration.toFixed(2);
+  els.reliefExagg.disabled = disabled || effective !== 'terrain';
   els.reliefStatus.textContent =
     mapMode !== 'scenery'
       ? '情景モードで使えます'
@@ -770,14 +797,25 @@ function updateReliefButtons(): void {
         : reliefFailed
           ? '起伏データを取得できませんでした。地図はそのまま使えます（通信を確認してください）'
           : effective === 'hillshade'
-            ? '陰影を表示中（実験・見た目のみ）'
+            ? '陰影を表示中（実験）'
             : effective === 'terrain'
-              ? '起伏を表示中（実験・見た目のみ）'
+              ? '起伏を表示中（実験）'
               : '';
 }
 
 function syncReliefToMap(): void {
-  mapView.setRelief(effectiveRelief());
+  mapView.setRelief(effectiveRelief(), reliefExaggeration);
+  if (freeMode && screen === 'ride' && freeUsesDem && freeProfileWindow) {
+    redrawFreeProfileSameBounds();
+  }
+}
+
+function queueReliefExaggerationSync(): void {
+  if (reliefExaggRaf) return;
+  reliefExaggRaf = requestAnimationFrame(() => {
+    reliefExaggRaf = 0;
+    if (effectiveRelief() === 'terrain') syncReliefToMap();
+  });
 }
 
 async function setReliefMode(mode: ReliefMode): Promise<void> {
@@ -829,6 +867,16 @@ for (const btn of reliefButtons) {
   });
 }
 
+els.reliefExagg.min = String(RELIEF_EXAGGERATION_MIN);
+els.reliefExagg.max = String(RELIEF_EXAGGERATION_MAX);
+els.reliefExagg.step = String(RELIEF_EXAGGERATION_STEP);
+els.reliefExagg.addEventListener('input', () => {
+  reliefExaggeration = normalizeReliefExaggeration(els.reliefExagg.value);
+  els.reliefExaggVal.textContent = reliefExaggeration.toFixed(2);
+  saveReliefExaggeration(reliefExaggeration);
+  queueReliefExaggerationSync();
+});
+
 mapView.onReliefError(() => {
   reliefProbeToken++;
   reliefProbing = false;
@@ -868,14 +916,6 @@ function setPickMode(mode: 'start' | 'end'): void {
     els.setupHint.textContent = '地図をクリックして終点を指定';
   }
 }
-
-const DEFAULT_ROUTE_NAMES = new Set([
-  'BRouter ルート',
-  'Valhalla 自転車ルート',
-  'OSRM 自転車ルート',
-  '簡易コース（直線・坂なし）',
-  'シナリオコース',
-]);
 
 function historyLabel(entry: HistoryEntry): string {
   const km = (historyDistanceM(entry) / 1000).toFixed(2);
@@ -948,6 +988,7 @@ function loadHistoryEntry(entry: HistoryEntry): void {
     return;
   }
   routeWarning = null;
+  rideOrigin = { kind: 'history' };
   els.scenarioPanel.classList.add('hidden');
   syncPanelAria();
   start = { lon: entry.start.lon, lat: entry.start.lat };
@@ -991,6 +1032,85 @@ function freeDisplayWindow(r: RouteData, s: number): { route: RouteData; fromS: 
   }
 }
 
+function profileOptionsFor(spanM: number, linkedToTerrain: boolean): ProfileOptions {
+  return linkedToTerrain
+    ? { spanM, terrainExaggeration: reliefExaggeration }
+    : { spanM };
+}
+
+function updateProfileRangeLabel(handle: ProfileHandle | null): void {
+  if (!handle) {
+    els.profileRange.textContent = '';
+    return;
+  }
+  const range = `標高 ${Math.round(handle.minEle)}〜${Math.round(handle.maxEle)} m`;
+  els.profileRange.textContent =
+    freeMode && freeUsesDem && effectiveRelief() === 'terrain'
+      ? `${range} ／ 起伏×${reliefExaggeration.toFixed(2)}`
+      : range;
+}
+
+/** Builds the fixed-span free-ride elevation profile (DEM-resampled when terrain is active). */
+function paintFreeProfileWindow(r: RouteData, fromS: number, toS: number): void {
+  const s = engine ? engine.s : 0;
+  const spanM = Math.max(1, toS - fromS);
+  try {
+    let win = sliceRouteWindow(r, fromS, toS);
+    if (freeUsesDem) {
+      win = densifyRouteWithDem(win, (lon, lat) => freeRideDemCache.elevationAt(lon, lat));
+    }
+    profileBaseS = fromS;
+    profileHandle = createProfile(els.profile, win, profileOptionsFor(spanM, freeUsesDem));
+    profileHandle.update(Math.max(0, s - fromS));
+    freeProfileWindow = { fromS, toS };
+  } catch {
+    profileBaseS = 0;
+    profileHandle = createProfile(els.profile, r, profileOptionsFor(r.total, freeUsesDem));
+    profileHandle.update(s);
+    freeProfileWindow = { fromS: 0, toS: r.total };
+  }
+  els.profile.dataset.fromS = profileBaseS.toFixed(1);
+  els.profile.dataset.toS = (freeProfileWindow?.toS ?? r.total).toFixed(1);
+  updateProfileRangeLabel(profileHandle);
+}
+
+function anchorFreeProfileWindow(requireFullSpan = false): void {
+  if (!freeRider?.route || !engine) return;
+  const r = freeRider.route;
+  const win =
+    freeProfileWindowAt(r.total, engine.s, requireFullSpan) ??
+    (requireFullSpan ? null : initialFreeProfileWindow(r.total, engine.s));
+  if (!win) {
+    if (!freeProfileWindow) paintFreeProfileWindow(r, 0, r.total);
+    return;
+  }
+  paintFreeProfileWindow(r, win.fromS, win.toS);
+}
+
+function redrawFreeProfileSameBounds(): void {
+  if (!freeRider?.route || !engine || !freeProfileWindow) {
+    anchorFreeProfileWindow();
+    return;
+  }
+  const r = freeRider.route;
+  const fromS = Math.max(0, Math.min(r.total, freeProfileWindow.fromS));
+  const toS = Math.max(fromS + 1, Math.min(r.total, freeProfileWindow.toS));
+  if (fromS >= toS) {
+    anchorFreeProfileWindow();
+    return;
+  }
+  paintFreeProfileWindow(r, fromS, toS);
+}
+
+/** Advances the profile page only once the cursor reaches the right edge. */
+function maybeAdvanceFreeProfile(): void {
+  if (!freeMode || !freeRider?.route || !engine || !freeProfileWindow) return;
+  const r = freeRider.route;
+  const next = nextFreeProfileWindow(freeProfileWindow, r.total, engine.s);
+  if (!next) return;
+  paintFreeProfileWindow(r, next.fromS, next.toS);
+}
+
 function setFreeHint(text: string, durationMs = 2200): void {
   freeHintText = text;
   freeHintUntil = performance.now() + durationMs;
@@ -1013,7 +1133,7 @@ function freeModeLabel(): string {
 
 function freeDemoHint(now: number): string {
   if (!freeRider || !engine) {
-    return freePaused ? '一時停止中' : 'フリー走行';
+    return ridePaused ? '一時停止中' : 'フリー走行';
   }
   const branch = freeRider.nextBranch(engine.s);
   const remaining = route ? route.total - engine.s : Infinity;
@@ -1021,7 +1141,7 @@ function freeDemoHint(now: number): string {
     Boolean(freeWaitHint) &&
     (remaining <= FREE_RIDE.waitHintNearM || engine.v < FREE_RIDE.waitHintSpeedMps);
   return formatFreeHint({
-    paused: freePaused,
+    paused: ridePaused,
     flashText: freeHintUntil > now ? freeHintText : '',
     branch,
     waitHint: freeWaitHint,
@@ -1047,26 +1167,36 @@ function refreshFreeRouteViews(replan: boolean): void {
     lastCueLookupAt = 0;
   }
   lastGuideKey = '';
-  profileBaseS = display.fromS;
-  profileHandle = createProfile(els.profile, display.route);
-  profileHandle.update(Math.max(0, engine.s - display.fromS));
   freeLastMiniFrom = -1;
   freeLastMiniTotal = -1;
   if (screen === 'ride') syncMiniVisibility();
 }
 
-function tickFreeRide(now: number): void {
-  if (!freeMode || freePaused || !freeRider || !engine || !freeRider.route) return;
+function tickFreeRide(now: number, prevS?: number): void {
+  if (!freeMode || ridePaused || !freeRider || !engine || !freeRider.route) return;
   const r = freeRider.route;
+  // Right-edge page turn happens even around the extendBelowM boundary (early return below).
+  maybeAdvanceFreeProfile();
+  if (
+    prevS !== undefined &&
+    prevS < engine.s &&
+    freeRider.crossedTurnBetween(prevS, engine.s, FREE_TURN_MIN_DEG)
+  ) {
+    anchorFreeProfileWindow(true);
+  }
   const remaining = r.total - engine.s;
   if (remaining >= FREE_RIDE.extendBelowM && freeWaitSince === 0) return;
   if (now - freeLastTileFetchAt >= 1000) {
     freeLastTileFetchAt = now;
     const pos = engine.position();
     const riderRef = freeRider;
+    const useDem = freeUsesDem;
     void mapView
       .prefetchMainRoadTilesAround(pos.lon, pos.lat, 1)
-      .then((batch) => {
+      .then(async (batch) => {
+        if (useDem) {
+          await freeRideDemCache.ensureTilesWithin(batch.loadedTiles, 2000);
+        }
         if (freeMode && freeRider === riderRef) {
           riderRef.addRoadFeatures(batch.features, batch.loadedTiles);
         }
@@ -1078,6 +1208,8 @@ function tickFreeRide(now: number): void {
   const res = freeRider.extendIfNeeded(engine.s, FREE_RIDE.planAheadM);
   if (res.extended) {
     refreshFreeRouteViews(false);
+    // If the cursor was parked at the right edge, the new road may now allow the next page.
+    maybeAdvanceFreeProfile();
     if (res.usedUturn) setFreeHint('行き止まりのため折り返します', 2600);
     if (res.status === 'waiting-tiles') {
       if (freeWaitSince === 0) freeWaitSince = now;
@@ -1286,6 +1418,7 @@ function loadQuickNow(): void {
   currentAbort = null;
   route = savedRoute;
   routeWarning = null;
+  rideOrigin = { kind: 'quick' };
   els.scenarioPanel.classList.add('hidden');
   syncPanelAria();
   start = { lon: savedRoute.points[0].lon, lat: savedRoute.points[0].lat };
@@ -1387,6 +1520,7 @@ async function buildRouteFromSelection(): Promise<void> {
       start = result.adjustedStart;
       mapView.setMarkers(start, end);
     }
+    rideOrigin = { kind: 'generated' };
     routeWarning = result.warning ?? null;
     mapView.drawRoute(route);
     showPreview(route, routeWarning);
@@ -1461,6 +1595,7 @@ async function loadScenario(def: ScenarioDef): Promise<void> {
     if (seq !== routeSeq) return;
     route = r;
     routeWarning = null;
+    rideOrigin = { kind: 'scenario', km: def.km, title: def.title };
     start = { lon: r.points[0].lon, lat: r.points[0].lat };
     end = { lon: r.points[r.points.length - 1].lon, lat: r.points[r.points.length - 1].lat };
     mapView.setMarkers(start, end);
@@ -1485,6 +1620,7 @@ function clearSelection(): void {
   end = null;
   route = null;
   routeWarning = null;
+  rideOrigin = { kind: 'generated' };
   mapView.clearRoute();
   mapView.setMarkers(start, null);
   els.preview.classList.add('hidden');
@@ -1510,7 +1646,7 @@ function startRide(): void {
   els.btnFreeRide.textContent = 'フリー走行';
   els.btnAgain.disabled = false;
   freeMode = false;
-  freePaused = false;
+  ridePaused = false;
   freeRider = null;
   freePrevSetup = null;
   freeLastTileFetchAt = 0;
@@ -1526,6 +1662,9 @@ function startRide(): void {
   freePadHasPad = false;
   freeLastPadPoll = -Infinity;
   freePauseReturnFocus = null;
+  freeUsesDem = false;
+  freeProfileWindow = null;
+  freeStartPoint = null;
   if (!route) return;
   engine = new RideEngine(route, developmentM);
   disposeDemoSource();
@@ -1540,7 +1679,7 @@ function startRide(): void {
   els.scenarioPanel.classList.add('hidden');
   els.freePause.classList.add('hidden');
   els.freePauseBackdrop.classList.add('hidden');
-  els.btnQuit.textContent = '終了';
+  els.btnQuit.textContent = '一時停止';
   els.btnQuickSave.classList.remove('hidden');
   els.sbProgress.style.display = '';
   els.hudRemLabel.textContent = '残り';
@@ -1570,8 +1709,11 @@ function startRide(): void {
   camNow.lookAhead = 0;
   camNow.topPad = 0;
   profileBaseS = 0;
-  profileHandle = createProfile(els.profile, route);
+  profileHandle = createProfile(els.profile, route, { spanM: route.total });
   profileHandle.update(0);
+  els.profile.dataset.fromS = '0';
+  els.profile.dataset.toS = route.total.toFixed(1);
+  updateProfileRangeLabel(profileHandle);
   resetRideGuidance(route);
   gradeNow = 0;
   acc = 0;
@@ -1617,6 +1759,7 @@ function startFreeRide(): void {
       routeWarning,
       start: start ? { ...start } : null,
       end: end ? { ...end } : null,
+      origin: rideOrigin,
     };
   }
   freeStartToken++;
@@ -1629,9 +1772,34 @@ function startFreeRide(): void {
   );
   const startPoint = start ? { ...start } : { ...DEFAULT_START_POINT };
   const deadline = performance.now() + FREE_RIDE.startDeadlineMs;
+  // Only 3D terrain gives free riding an elevation profile/grade; hillshade and OFF stay flat.
+  let useDem = effectiveRelief() === 'terrain';
   void (async () => {
     try {
-      const rider = new FreeRider(startPoint);
+      // Keep preparation bounded: DEM is an experiment, so a slow DEM server must not eat the
+      // whole start deadline. Tiles keep loading in the background after the wait budget.
+      let demWaitMs = useDem ? Math.min(3000, FREE_RIDE.startDeadlineMs / 3) : 0;
+      const waitDem = async (
+        tiles: readonly { z: number; x: number; y: number }[],
+      ): Promise<boolean> => {
+        if (!useDem || tiles.length === 0) return true;
+        if (demWaitMs <= 0) return false;
+        const started = performance.now();
+        const ok = await freeRideDemCache.ensureTilesWithin(tiles, demWaitMs);
+        demWaitMs = Math.max(0, demWaitMs - (performance.now() - started));
+        return ok;
+      };
+      if (useDem) {
+        const ok = await waitDem(demTilesAroundPoint(startPoint.lon, startPoint.lat, 1));
+        if (requestId !== freeStartToken) return;
+        // If DEM is not ready in time, keep this ride flat and consistent (same fallback idea
+        // as relief auto-OFF) rather than mixing a partially elevated route.
+        if (!ok) useDem = false;
+      }
+      const elevationAt = useDem
+        ? (lon: number, lat: number): number | null => freeRideDemCache.elevationAt(lon, lat)
+        : null;
+      const rider = new FreeRider(startPoint, FREE_RIDE.startSnapM, elevationAt);
       let ready = false;
       let sawTileSuccess = false;
       let sawAnyRoad = false;
@@ -1659,6 +1827,8 @@ function startFreeRide(): void {
           { timeoutMs: Math.min(FREE_RIDE.tileFetchTimeoutMs, Math.max(1000, remaining)) },
         );
         if (requestId !== freeStartToken) return;
+        await waitDem(batch.loadedTiles);
+        if (requestId !== freeStartToken) return;
         if (batch.loadedTiles.length > 0) sawTileSuccess = true;
         if (batch.features.length > 0) sawAnyRoad = true;
         rider.addRoadFeatures(batch.features, batch.loadedTiles);
@@ -1683,7 +1853,7 @@ function startFreeRide(): void {
       currentAbort = null;
       freeRider = rider;
       freeMode = true;
-      freePaused = false;
+      ridePaused = false;
       freeCruiseEnabled = FREE_RIDE.autoCruiseDefault;
       freeLastTileFetchAt = 0;
       freePadMemory = createPadControlMemory();
@@ -1699,6 +1869,8 @@ function startFreeRide(): void {
       freeHintUntil = 0;
       freeLastMiniFrom = -1;
       freeLastMiniTotal = -1;
+      freeUsesDem = useDem;
+      freeStartPoint = { ...startPoint };
       lastRideWasFree = false;
       const r = rider.route;
       route = r;
@@ -1713,7 +1885,10 @@ function startFreeRide(): void {
       beginFreeRideScreen(r);
       void mapView
         .prefetchMainRoadTilesAround(startPoint.lon, startPoint.lat, 1)
-        .then((batch) => {
+        .then(async (batch) => {
+          if (useDem) {
+            await freeRideDemCache.ensureTilesWithin(batch.loadedTiles, 2000);
+          }
           if (freeMode && freeRider === rider) {
             rider.addRoadFeatures(batch.features, batch.loadedTiles);
           }
@@ -1736,6 +1911,9 @@ function beginFreeRideScreen(r: RouteData): void {
   els.resultHint.textContent = '';
   route = r;
   engine = new RideEngine(r, developmentM);
+  // Free ride with DEM may start at sea level (all elevations 0); force grade evaluation on so
+  // later climbs are not disabled just because the initial samples happened to be flat.
+  if (freeUsesDem) engine.setElevationAvailable(true);
   disposeDemoSource();
   demoSource = new KeyboardCadenceSource(90);
 
@@ -1773,10 +1951,8 @@ function beginFreeRideScreen(r: RouteData): void {
   freeLastMiniFrom = -1;
   freeLastMiniTotal = -1;
   syncMiniVisibility();
-  const profileWindow = freeDisplayWindow(r, 0);
-  profileBaseS = profileWindow.fromS;
-  profileHandle = createProfile(els.profile, profileWindow.route);
-  profileHandle.update(0);
+  freeProfileWindow = null;
+  anchorFreeProfileWindow();
   resetRideGuidance(r);
   els.sbRem.textContent = '—';
   els.sbProgress.style.transform = 'scaleX(0)';
@@ -1803,28 +1979,63 @@ function updateFreePauseState(): void {
   }
 }
 
-function openFreePause(): void {
-  if (!freeMode || screen !== 'ride' || freePaused) return;
-  freePaused = true;
+function updatePauseDialog(): void {
+  const isFree = freeMode;
+  for (const el of els.freePause.querySelectorAll<HTMLElement>('[data-free-only]')) {
+    el.classList.toggle('hidden', !isFree);
+  }
+  const r = route;
+  const startInfo = freeStartPoint
+    ? mapView.locate(freeStartPoint.lon, freeStartPoint.lat).area
+    : null;
+  const info = buildPauseRideInfo({
+    freeMode: isFree,
+    origin: rideOrigin,
+    routeName: r?.name ?? '',
+    routeSource: r?.source ?? 'free',
+    totalM: r?.total ?? 0,
+    ascentM: r?.ascent ?? 0,
+    freeUsesDem,
+    freeStartArea: startInfo,
+    freeStart: freeStartPoint,
+    freeDistanceM: engine?.s,
+  });
+  els.pauseRouteKind.textContent = info.kind;
+  els.pauseRouteName.textContent = info.name;
+  els.pauseRouteMeta.textContent = info.meta;
+  els.freePauseDesc.textContent = isFree
+    ? '一時停止中です。再開すると続きから走ります。'
+    : '一時停止中です。「再開」で続きから走ります。「走行を終える」で設定画面に戻ります（続きは「クイック保存」で保存できます）。';
+  if (isFree) updateFreePauseState();
+}
+
+function openPause(): void {
+  if (screen !== 'ride' || !route || !engine || ridePaused) return;
+  els.modelInfo.classList.add('hidden');
+  els.camPanel.classList.add('hidden');
+  syncPanelAria();
+  syncMiniVisibility();
+  ridePaused = true;
   freePauseReturnFocus = document.activeElement;
+  updatePauseDialog();
   els.freePause.classList.remove('hidden');
   els.freePauseBackdrop.classList.remove('hidden');
   freeKeyBrake = false;
   freePadBrake = false;
-  updateFreePauseState();
   updateRideSourceDisplay();
   els.demoHint.textContent = '一時停止中';
   els.btnFreeResume.focus();
 }
 
-function closeFreePause(): void {
-  if (!freePaused) return;
+function closePause(): void {
+  if (!ridePaused) return;
   els.freePause.classList.add('hidden');
   els.freePauseBackdrop.classList.add('hidden');
-  freePaused = false;
+  ridePaused = false;
   freeKeyBrake = false;
   freePadBrake = false;
   lastFrameAt = performance.now();
+  if (!freeMode) els.demoHint.textContent = '';
   updateRideSourceDisplay();
   if (freePauseReturnFocus instanceof HTMLElement && freePauseReturnFocus.isConnected) {
     freePauseReturnFocus.focus();
@@ -1832,10 +2043,10 @@ function closeFreePause(): void {
   freePauseReturnFocus = null;
 }
 
-function toggleFreePause(): void {
-  if (!freeMode || screen !== 'ride') return;
-  if (freePaused) closeFreePause();
-  else openFreePause();
+function togglePause(): void {
+  if (screen !== 'ride' || !route || !engine) return;
+  if (ridePaused) closePause();
+  else openPause();
 }
 
 function toggleFreeCruise(): void {
@@ -1851,7 +2062,7 @@ function toggleFreeCruise(): void {
 }
 
 function handleFreeBranch(direction: 'left' | 'right' | 'auto'): void {
-  if (!freeMode || freePaused || !freeRider || !engine) return;
+  if (!freeMode || ridePaused || !freeRider || !engine) return;
   const branch = freeRider.nextBranch(engine.s);
   if (!branch) {
     setFreeHint('今のルートに選べる分岐はありません', 1600);
@@ -1874,6 +2085,10 @@ function handleFreeBranch(direction: 'left' | 'right' | 'auto'): void {
   const label = direction === 'left' ? '左折' : direction === 'right' ? '右折' : 'おまかせ';
   if (result.changed) {
     refreshFreeRouteViews(true);
+    // Replanning only changes the visible tail if the branch is inside the current page.
+    if (!freeProfileWindow || branch.s <= freeProfileWindow.toS + 0.5) {
+      redrawFreeProfileSameBounds();
+    }
     lastGuideKey = '';
     updateHudNow();
     setFreeHint(
@@ -2246,12 +2461,14 @@ function finishFreeRide(): void {
   els.freePause.classList.add('hidden');
   els.freePauseBackdrop.classList.add('hidden');
   els.btnQuit.textContent = '終了';
-  freePaused = false;
+  ridePaused = false;
   freePauseReturnFocus = null;
+  freeProfileWindow = null;
+  freeStartPoint = null;
   lastRideWasFree = true;
   els.resultHint.textContent = '';
   els.resTitle.textContent = 'おつかれさま（フリー走行）';
-  els.resAscentLabel.textContent = '獲得標高（平坦）';
+  els.resAscentLabel.textContent = freeUsesDem ? '獲得標高（DEM）' : '獲得標高（平坦）';
   els.resDist.textContent = (e.s / 1000).toFixed(2);
   els.resTime.textContent = fmtTime(e.elapsed);
   els.resAvg.textContent = (e.elapsed > 0 ? (e.s / e.elapsed) * 3.6 : 0).toFixed(1);
@@ -2275,6 +2492,7 @@ function finishFreeRide(): void {
   freePadHasPad = false;
   freeLastPadPoll = -Infinity;
   freeLastTileFetchAt = 0;
+  freeUsesDem = false;
   els.btnQuickSave.classList.remove('hidden');
   els.btnAgain.disabled = false;
   els.sbProgress.style.display = '';
@@ -2298,8 +2516,11 @@ function backToSetup(): void {
   els.freePauseBackdrop.classList.add('hidden');
   els.btnQuit.textContent = '終了';
   els.resAscentLabel.textContent = '獲得標高';
-  freePaused = false;
+  ridePaused = false;
   freePauseReturnFocus = null;
+  freeProfileWindow = null;
+  freeStartPoint = null;
+  els.profileRange.textContent = '';
   els.btnQuickSave.classList.remove('hidden');
   els.sbProgress.style.display = '';
   els.hudRemLabel.textContent = '残り';
@@ -2332,6 +2553,7 @@ function backToSetup(): void {
     freePrevSetup = null;
     route = prev?.route ?? null;
     routeWarning = prev?.routeWarning ?? null;
+    rideOrigin = prev?.origin ?? { kind: 'generated' };
     start = prev?.start ?? { ...DEFAULT_START_POINT };
     end = prev?.end ?? null;
     mapView.clearRoute();
@@ -2447,8 +2669,8 @@ function frameStep(now: number): void {
     freePadHasPad = reading.hasPad;
     freePadHasStandard = reading.hasStandard;
     freePadBrake = reading.brake;
-    if (reading.pause) toggleFreePause();
-    if (!freePaused) {
+    if (reading.pause) togglePause();
+    if (!ridePaused) {
       if (reading.cruiseToggle) toggleFreeCruise();
       if (reading.left) handleFreeBranch('left');
       if (reading.right) handleFreeBranch('right');
@@ -2459,7 +2681,7 @@ function frameStep(now: number): void {
     lastPadCheck = now;
     updatePadStatus();
   }
-  if (screen === 'ride' && engine && route && !(freeMode && freePaused)) {
+  if (screen === 'ride' && engine && route && !ridePaused) {
     const raw = sensor.connected ? sensor.read() : (demoSource?.read() ?? 0);
     let effectiveCadence = raw;
     if (freeMode) {
@@ -2484,6 +2706,7 @@ function frameStep(now: number): void {
       const renderDt =
         lastRideRenderAt === 0 ? 1000 / rideFps : Math.min(200, now - lastRideRenderAt);
       lastRideRenderAt = now;
+      const prevS = engine.s;
       let guard = 0;
       while (acc >= MODEL.stepSec && guard < 8) {
         engine.update(MODEL.stepSec, effectiveCadence);
@@ -2491,7 +2714,7 @@ function frameStep(now: number): void {
         guard++;
       }
       if (guard >= 8) acc = 0;
-      if (freeMode) tickFreeRide(now);
+      if (freeMode) tickFreeRide(now, prevS);
       // Uphill: horizon up + lower pitch + narrow in. Downhill: horizon down + wide view.
       const kGrade = 1 - Math.exp(-(renderDt / 1000) / GRADE_FEEL.tauSec);
       gradeNow += (engine.grade - gradeNow) * kGrade;
@@ -2533,15 +2756,17 @@ function refreshRideBleButton(): void {
 
 function updateRideSourceDisplay(): void {
   if (screen !== 'ride') return;
+  if (ridePaused) {
+    els.rideSource.textContent = '一時停止中';
+    els.rideSource.dataset.state = 'idle';
+    return;
+  }
   if (freeMode) {
     if (sensor.connected) {
       els.rideSource.textContent = sensor.usingBridge
         ? 'CAD70 接続中（ブリッジ）'
         : 'CAD70 接続中';
       els.rideSource.dataset.state = 'connected';
-    } else if (freePaused) {
-      els.rideSource.textContent = 'フリー走行・一時停止';
-      els.rideSource.dataset.state = 'idle';
     } else if (freeCadenceMode === 'cruise') {
       els.rideSource.textContent = 'フリー走行・オートクルーズ';
       els.rideSource.dataset.state = 'connected';
@@ -2773,16 +2998,21 @@ document.addEventListener('keydown', (e) => {
     syncMiniVisibility();
     return;
   }
-  if (freeMode && screen === 'ride' && !isEditableTargetForRide(e.target)) {
+  if (screen === 'ride' && route && engine && !isEditableTargetForRide(e.target)) {
     e.preventDefault();
-    toggleFreePause();
+    togglePause();
   }
 });
 
 document.addEventListener('keydown', (e) => {
-  if (!freePaused || e.key !== 'Tab') return;
-  const focusables = [els.btnFreeCruise, els.btnFreeResume, els.btnFreeEnd].filter(
-    (el) => !el.disabled,
+  if (!ridePaused || e.key !== 'Tab') return;
+  const focusables = Array.from(
+    els.freePause.querySelectorAll<HTMLButtonElement>('button'),
+  ).filter(
+    (el) =>
+      !el.disabled &&
+      !el.closest('.hidden') &&
+      (el.getClientRects().length > 0 || document.activeElement === el),
   );
   if (focusables.length === 0) return;
   const current = focusables.indexOf(document.activeElement as HTMLButtonElement);
@@ -2932,11 +3162,15 @@ els.btnFreeRide.addEventListener('click', () => {
 });
 
 els.btnFreeResume.addEventListener('click', () => {
-  closeFreePause();
+  closePause();
 });
 
 els.btnFreeEnd.addEventListener('click', () => {
-  finishFreeRide();
+  if (freeMode) finishFreeRide();
+  else {
+    closePause();
+    backToSetup();
+  }
 });
 
 els.btnFreeCruise.addEventListener('click', () => {
@@ -2944,15 +3178,15 @@ els.btnFreeCruise.addEventListener('click', () => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (!freeMode || screen !== 'ride' || isEditableTargetForRide(e.target)) return;
+  if (screen !== 'ride' || !route || !engine || isEditableTargetForRide(e.target)) return;
   if (e.code === 'Space') {
     if (e.repeat) return;
     if (isInteractiveTargetForRide(e.target)) return;
     e.preventDefault();
-    toggleFreePause();
+    togglePause();
     return;
   }
-  if (freePaused) return;
+  if (ridePaused || !freeMode) return;
   if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'ArrowDown') {
     if (e.repeat) return;
     e.preventDefault();
@@ -2982,10 +3216,19 @@ window.addEventListener('blur', () => {
 });
 
 els.btnQuit.addEventListener('click', () => {
-  if (freeMode && screen === 'ride') {
-    if (freePaused) finishFreeRide();
-    else openFreePause();
-  } else backToSetup();
+  if (screen !== 'ride') {
+    backToSetup();
+    return;
+  }
+  if (ridePaused) {
+    if (freeMode) finishFreeRide();
+    else {
+      closePause();
+      backToSetup();
+    }
+    return;
+  }
+  openPause();
 });
 
 els.btnAgain.addEventListener('click', () => {
@@ -3033,8 +3276,15 @@ if (import.meta.env.DEV) {
         effective: effectiveRelief(),
         failed: reliefFailed,
         probing: reliefProbing,
+        exaggeration: reliefExaggeration,
       }),
       setMode: (mode: ReliefMode) => setReliefMode(mode),
+      setExaggeration: (value: number) => {
+        reliefExaggeration = normalizeReliefExaggeration(value);
+        saveReliefExaggeration(reliefExaggeration);
+        updateReliefButtons();
+        queueReliefExaggerationSync();
+      },
     },
   };
 }

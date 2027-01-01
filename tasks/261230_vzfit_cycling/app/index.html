@@ -235,8 +235,14 @@
             <button type="button" data-relief="hillshade" aria-pressed="false" aria-describedby="relief-note relief-status">陰影</button>
             <button type="button" data-relief="terrain" aria-pressed="false" aria-describedby="relief-note relief-status">起伏</button>
           </div>
+          <label class="slider"
+            ><span>起伏の誇張</span
+            ><input id="relief-exagg" type="range" min="0.1" max="1" step="0.05" value="0.5" /><output
+              id="relief-exagg-val"
+            ></output
+          ></label>
           <p id="relief-note" class="tiny">
-            情景モードの地図に実験用の陰影/3D起伏を表示します（既定OFF・見た目のみ）。勾配・速度・獲得標高には影響しません（フリー走行は平坦固定のまま）。重いときはOFFかフレームレートを下げてください。
+            情景モードの地図に実験用の陰影/3D起伏を表示します（既定OFF）。固定ルートの勾配・速度・獲得標高には影響しません。フリー走行は、起伏（3D）ONで開始したときだけDEM標高を画面下の起伏ガイドと坂の速度推定に使います（OFF/陰影で開始したフリー走行は従来どおり平坦固定。走行中の切替では変わりません）。起伏ガイドは3Dの起伏誇張に連動した固定スケールで、右端到達・曲がり角・分岐選択時に描き直します。起伏（3D）ON時は「起伏の誇張」で0.1〜1.0に調整できます。重いときはOFFかフレームレートを下げてください。
           </p>
           <p id="relief-status" class="tiny" role="status" aria-live="polite"></p>
           <div class="seg-row">
@@ -328,6 +334,7 @@
         </aside>
         <div class="profile-wrap">
           <svg id="profile" class="profile" aria-label="標高プロファイル"></svg>
+          <span id="profile-range" class="profile-range" aria-hidden="true"></span>
         </div>
         <div id="demo-hint" class="demo-hint" aria-live="off">↑ / パッドA を一定リズムでタップ、または長押しでペダル回転（離すと惰性で減速）</div>
         <div id="free-pause-backdrop" class="free-pause-backdrop hidden" aria-hidden="true"></div>
@@ -337,11 +344,16 @@
           role="dialog"
           aria-modal="true"
           aria-labelledby="free-pause-title"
-          aria-describedby="free-pause-desc"
+          aria-describedby="free-pause-desc free-pause-route"
         >
           <h3 id="free-pause-title">一時停止</h3>
+          <div id="free-pause-route" class="pause-route">
+            <span id="pause-route-kind" class="chip"></span>
+            <div id="pause-route-name" class="pause-route-name"></div>
+            <div id="pause-route-meta" class="tiny"></div>
+          </div>
           <p id="free-pause-desc" class="sub">一時停止中です。再開すると続きから走ります。</p>
-          <div class="free-pause-grid">
+          <div class="free-pause-grid" data-free-only>
             <span>パッド</span>
             <span>A=ペダル / 左スティック・十字左右=分岐 / X=おまかせ / Y=オートクルーズ / B=ブレーキ / Start=一時停止</span>
             <span>キーボード</span>
@@ -349,8 +361,8 @@
             <span>オートクルーズ</span>
             <span><b id="free-pause-cruise">OFF（手動）</b> <button id="btn-free-cruise" type="button" class="ghost">切替</button></span>
           </div>
-          <p class="tiny">
-            フリー走行は履歴・クイック保存に残りません。オートクルーズは既定OFF（Y / Cで切替）。分岐を選ばない場合は大通り優先のおまかせで進みます。
+          <p class="tiny" data-free-only>
+            フリー走行は履歴・クイック保存に残りません。オートクルーズは既定OFF（Y / Cで切替）。分岐を選ばない場合は大通り優先のおまかせで進みます。起伏ガイドは分岐を選んだとき・曲がり角を曲がったとき・カーソルが右端に届いたときに描き直します。
           </p>
           <div class="row">
             <button id="btn-free-resume" type="button" class="primary">再開</button>

@@ -331,6 +331,73 @@ describe('MainRoadGraph filtering and construction', () => {
 });
 
 describe('FreeRider route planning and branch replanning', () => {
+  it('attaches DEM elevation to route points and keeps it through extension and replanning', () => {
+    // A gentle hill rising to the east: about 1 m per 10 m east.
+    const elevationAt = (lon: number, _lat: number): number => (lon - LON0) * 9000;
+    const rider = new FreeRider({ lon: LON0, lat: LAT0 }, FREE_RIDE.startSnapM, elevationAt);
+    rider.addRoadFeatures(largeGridFeatures());
+    expect(rider.start()).toBe(true);
+    const route = rider.route!;
+    expect(route.elevationFetched).toBe(true);
+    expect(route.points.some((p) => Math.abs(p.ele) > 0.01)).toBe(true);
+    const north = route.points.reduce((m, p) => Math.max(m, p.ele), -Infinity);
+    expect(north).toBeGreaterThan(0);
+
+    // Turning replans the unridden tail; new points still carry DEM elevation.
+    const info = rider.nextBranch(0);
+    expect(info).not.toBeNull();
+    expect(rider.chooseBranch(0, info!.left ? 'left' : 'right').ok).toBe(true);
+    expect(route.points.some((p) => Math.abs(p.ele) > 0.01)).toBe(true);
+
+    // Extension appends points using graph node elevations.
+    rider.extendIfNeeded(0, FREE_RIDE.planAheadM + 500);
+    expect(route.points.some((p) => Math.abs(p.ele) > 0.01)).toBe(true);
+    expect(route.elevationFetched).toBe(true);
+  });
+
+  it('uses the previous elevation instead of a 0 m cliff when a DEM sample is missing', () => {
+    const middleLon = xy(0, 0)[0];
+    const elevationAt = (lon: number, _lat: number): number | null => {
+      // The middle vertex has no DEM yet; the endpoints are known at 10 m.
+      if (Math.abs(lon - middleLon) < 1e-6) return null;
+      return 10;
+    };
+    const rider = new FreeRider({ lon: xy(-200, 0)[0], lat: LAT0 }, undefined, elevationAt);
+    rider.addRoadFeatures([line([xy(-200, 0), xy(0, 0), xy(200, 0)], { class: 'primary' })]);
+    expect(rider.start()).toBe(true);
+    const ele = rider.route!.points.map((p) => p.ele);
+    expect(ele).toContain(10);
+    expect(Math.min(...ele)).toBeGreaterThan(5);
+    const unknown = rider.graph.nodes.find((n) => Math.abs(n.lon - middleLon) < 1e-6);
+    expect(unknown?.eleKnown).toBe(false);
+  });
+
+  it('detects turns crossed between two route positions', () => {
+    // An L-shaped road: south along the vertical leg, then east at the corner.
+    const rider = new FreeRider({ lon: xy(0, 200)[0], lat: xy(0, 200)[1] });
+    rider.addRoadFeatures([
+      line([xy(0, 200), xy(0, 0)], { class: 'primary' }),
+      line([xy(0, 0), xy(200, 0)], { class: 'primary' }),
+    ]);
+    expect(rider.start()).toBe(true);
+    const first = rider.plannedEdges[0];
+    const cornerS = first.endS;
+    expect(rider.plannedEdges.length).toBeGreaterThanOrEqual(2);
+    expect(Math.abs(cornerS - 200)).toBeLessThan(5);
+    expect(rider.crossedTurnBetween(0, cornerS - 1, 35)).toBe(false);
+    expect(rider.crossedTurnBetween(0, cornerS + 0.5, 35)).toBe(true);
+    expect(rider.crossedTurnBetween(cornerS + 0.5, cornerS + 10, 35)).toBe(false);
+    expect(rider.crossedTurnBetween(0, cornerS + 0.5, 100)).toBe(false);
+  });
+
+  it('keeps zero elevation when no DEM resolver is supplied', () => {
+    const rider = new FreeRider({ lon: LON0, lat: LAT0 });
+    rider.addRoadFeatures(largeGridFeatures());
+    expect(rider.start()).toBe(true);
+    expect(rider.route!.points.every((p) => p.ele === 0)).toBe(true);
+    expect(rider.route!.elevationFetched).toBe(false);
+  });
+
   it('starts an open-ended route on major roads and plans ahead', () => {
     const rider = new FreeRider({ lon: LON0, lat: LAT0 });
     rider.addRoadFeatures(largeGridFeatures());

@@ -1219,6 +1219,17 @@ button.wide {
   height: 100%;
 }
 
+.profile-range {
+  position: absolute;
+  top: 7px;
+  left: 14px;
+  font-size: 11px;
+  line-height: 1.2;
+  color: rgba(255, 255, 255, 0.72);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
 .profile-area {
   fill: rgba(61, 245, 192, 0.14);
 }
@@ -1289,6 +1300,26 @@ button.wide {
 .free-pause h3 {
   margin: 0 0 8px;
   font-size: 18px;
+}
+
+.pause-route {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.pause-route .chip {
+  display: inline-block;
+  margin-bottom: 6px;
+}
+
+.pause-route-name {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .free-pause-grid {
