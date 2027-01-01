@@ -111,6 +111,77 @@ export interface BranchChoiceResult {
 
 const CELL_LAT = 0.00005;
 const CELL_LON = 0.00006;
+const EDGE_CELL_LAT = 0.0008;
+const EDGE_CELL_LON = 0.001;
+
+interface Projection {
+  t: number;
+  lon: number;
+  lat: number;
+  distM: number;
+}
+
+function projectPointToSegment(
+  lon: number,
+  lat: number,
+  aLon: number,
+  aLat: number,
+  bLon: number,
+  bLat: number,
+): Projection {
+  const latRef = ((aLat + bLat) / 2) * (Math.PI / 180);
+  const kx = 111320 * Math.max(0.05, Math.cos(latRef));
+  const ky = 111320;
+  const ax = aLon * kx;
+  const ay = aLat * ky;
+  const bx = bLon * kx;
+  const by = bLat * ky;
+  const px = lon * kx;
+  const py = lat * ky;
+  const vx = bx - ax;
+  const vy = by - ay;
+  const len2 = vx * vx + vy * vy;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / len2)) : 0;
+  const projLon = aLon + (bLon - aLon) * t;
+  const projLat = aLat + (bLat - aLat) * t;
+  return {
+    t,
+    lon: projLon,
+    lat: projLat,
+    distM: haversine(lon, lat, projLon, projLat),
+  };
+}
+
+interface SegmentHit {
+  t: number;
+  u: number;
+  lon: number;
+  lat: number;
+}
+
+function segmentIntersection(
+  aLon: number,
+  aLat: number,
+  bLon: number,
+  bLat: number,
+  cLon: number,
+  cLat: number,
+  dLon: number,
+  dLat: number,
+): SegmentHit | null {
+  const rLon = bLon - aLon;
+  const rLat = bLat - aLat;
+  const sLon = dLon - cLon;
+  const sLat = dLat - cLat;
+  const denom = rLon * sLat - rLat * sLon;
+  if (Math.abs(denom) < 1e-20) return null;
+  const qLon = cLon - aLon;
+  const qLat = cLat - aLat;
+  const t = (qLon * sLat - qLat * sLon) / denom;
+  const u = (qLon * rLat - qLat * rLon) / denom;
+  if (t <= 1e-6 || t >= 1 - 1e-6 || u <= 1e-6 || u >= 1 - 1e-6) return null;
+  return { t, u, lon: aLon + t * rLon, lat: aLat + t * rLat };
+}
 
 export function normalizeAngle(deg: number): number {
   let d = deg % 360;
@@ -205,6 +276,7 @@ function featureSignature(f: RoadFeatureLike): string {
 export class MainRoadGraph {
   readonly nodes: GraphNode[] = [];
   private readonly grid = new Map<string, number[]>();
+  private readonly edgeGrid = new Map<string, Set<GraphEdge>>();
   private readonly edgeByKey = new Map<string, GraphEdge>();
   private readonly processed = new Set<string>();
   private readonly tilesByZoom = new Map<number, Set<string>>();
@@ -248,7 +320,7 @@ export class MainRoadGraph {
   }
 
   addFeatures(features: readonly RoadFeatureLike[]): number {
-    let added = 0;
+    const before = this.edgeCountValue;
     for (const f of features) {
       if (!f || !f.properties || !f.geometry) continue;
       const tile = f.tile;
@@ -280,53 +352,265 @@ export class MainRoadGraph {
 
       for (const line of lines) {
         if (line.length < 2) continue;
-        let prevId: number | null = null;
-        let prevLon = 0;
-        let prevLat = 0;
-        for (let idx = 0; idx < line.length; idx++) {
-          const coord = line[idx];
-          const lon = coord[0];
-          const lat = coord[1];
-          if (
-            !Number.isFinite(lon) ||
-            !Number.isFinite(lat) ||
-            lon < -180 ||
-            lon > 180 ||
-            lat < -90 ||
-            lat > 90
-          ) {
-            prevId = null;
-            continue;
-          }
-          const isEndpoint = idx === 0 || idx === line.length - 1;
-          const id = this.findOrCreateNode(lon, lat, layer, brunnel, isEndpoint);
-          if (prevId !== null && prevId !== id) {
-            const dist = haversine(prevLon, prevLat, lon, lat);
-            if (dist >= 0.1) {
-              const b = bearingDeg(prevLon, prevLat, lon, lat);
-              const back = (b + 180) % 360;
-              if (oneway === 0) {
-                if (this.addEdge(prevId, id, b, dist, roadClass, weight, false)) added++;
-                if (this.addEdge(id, prevId, back, dist, roadClass, weight, false)) added++;
-              } else if (oneway === 1) {
-                if (this.addEdge(prevId, id, b, dist, roadClass, weight, false)) added++;
-                if (this.addEdge(id, prevId, back, dist, roadClass, weight, true)) added++;
-              } else {
-                if (this.addEdge(id, prevId, back, dist, roadClass, weight, false)) added++;
-                if (this.addEdge(prevId, id, b, dist, roadClass, weight, true)) added++;
-              }
-            }
-          }
-          prevId = id;
-          prevLon = lon;
-          prevLat = lat;
-        }
+        this.addLine(line, layer, brunnel, roadClass, weight, oneway);
       }
     }
-    return added;
+    return this.edgeCountValue - before;
   }
 
-  private findOrCreateNode(
+  private addLine(
+    line: Array<[number, number]>,
+    layer: number,
+    brunnel: string,
+    roadClass: string,
+    weight: number,
+    oneway: number,
+  ): void {
+    let run: number[] = [];
+    const flush = (): void => {
+      if (run.length >= 2) {
+        for (let i = 0; i + 1 < run.length; i++) {
+          this.addSegmentWithSplits(run[i], run[i + 1], layer, brunnel, roadClass, weight, oneway);
+        }
+      }
+      run = [];
+    };
+    for (let idx = 0; idx < line.length; idx++) {
+      const lon = line[idx][0];
+      const lat = line[idx][1];
+      if (
+        !Number.isFinite(lon) ||
+        !Number.isFinite(lat) ||
+        lon < -180 ||
+        lon > 180 ||
+        lat < -90 ||
+        lat > 90
+      ) {
+        flush();
+        continue;
+      }
+      const isEndpoint = idx === 0 || idx === line.length - 1;
+      const id = this.resolveVertex(lon, lat, layer, brunnel, isEndpoint);
+      if (run.length > 0 && run[run.length - 1] === id) continue;
+      run.push(id);
+    }
+    flush();
+  }
+
+  private addSegmentWithSplits(
+    startNode: number,
+    endNode: number,
+    layer: number,
+    brunnel: string,
+    roadClass: string,
+    weight: number,
+    oneway: number,
+  ): void {
+    if (startNode === endNode) return;
+    const a = this.nodes[startNode];
+    const b = this.nodes[endNode];
+    if (haversine(a.lon, a.lat, b.lon, b.lat) < 0.1) return;
+    const latPad = FREE_RIDE.nodeSnapM / 111320;
+    const lonPad =
+      FREE_RIDE.nodeSnapM / Math.max(1, 111320 * Math.cos((((a.lat + b.lat) / 2) * Math.PI) / 180));
+    const candidates = this.edgesInBox(
+      Math.min(a.lon, b.lon) - lonPad,
+      Math.min(a.lat, b.lat) - latPad,
+      Math.max(a.lon, b.lon) + lonPad,
+      Math.max(a.lat, b.lat) + latPad,
+    );
+    const splits: Array<{ t: number; nodeId: number }> = [
+      { t: 0, nodeId: startNode },
+      { t: 1, nodeId: endNode },
+    ];
+    const existingNodeIds = new Set<number>();
+    for (const edge of candidates) {
+      if (this.edgeByKey.get(edge.key) !== edge) continue;
+      existingNodeIds.add(edge.from);
+      existingNodeIds.add(edge.to);
+    }
+    for (const id of existingNodeIds) {
+      if (id === startNode || id === endNode) continue;
+      const n = this.nodes[id];
+      if (n.layer !== layer || n.brunnel !== brunnel) continue;
+      const proj = projectPointToSegment(n.lon, n.lat, a.lon, a.lat, b.lon, b.lat);
+      if (proj.t > 1e-5 && proj.t < 1 - 1e-5 && proj.distM <= FREE_RIDE.nodeSnapM) {
+        splits.push({ t: proj.t, nodeId: id });
+      }
+    }
+    for (const edge of candidates) {
+      if (this.edgeByKey.get(edge.key) !== edge) continue;
+      if (
+        edge.from === startNode ||
+        edge.to === startNode ||
+        edge.from === endNode ||
+        edge.to === endNode
+      ) {
+        continue;
+      }
+      const c = this.nodes[edge.from];
+      const d = this.nodes[edge.to];
+      if (
+        c.layer !== layer ||
+        d.layer !== layer ||
+        c.brunnel !== brunnel ||
+        d.brunnel !== brunnel
+      ) {
+        continue;
+      }
+      const hit = segmentIntersection(a.lon, a.lat, b.lon, b.lat, c.lon, c.lat, d.lon, d.lat);
+      if (!hit) continue;
+      const m = this.findOrCreateNode(hit.lon, hit.lat, layer, brunnel, false);
+      if (m === startNode || m === endNode) continue;
+      splits.push({ t: hit.t, nodeId: m });
+      this.splitDirectedEdge(edge, m);
+    }
+    splits.sort((x, y) => x.t - y.t);
+    const ordered: Array<{ t: number; nodeId: number }> = [];
+    for (const s of splits) {
+      const prev = ordered[ordered.length - 1];
+      if (prev && (prev.nodeId === s.nodeId || Math.abs(prev.t - s.t) < 1e-7)) continue;
+      ordered.push(s);
+    }
+    for (let i = 0; i + 1 < ordered.length; i++) {
+      const from = ordered[i].nodeId;
+      const to = ordered[i + 1].nodeId;
+      if (from === to) continue;
+      const na = this.nodes[from];
+      const nb = this.nodes[to];
+      const dist = haversine(na.lon, na.lat, nb.lon, nb.lat);
+      if (dist < 0.1) continue;
+      const br = bearingDeg(na.lon, na.lat, nb.lon, nb.lat);
+      const back = (br + 180) % 360;
+      if (oneway === 0) {
+        this.addEdge(from, to, br, dist, roadClass, weight, false);
+        this.addEdge(to, from, back, dist, roadClass, weight, false);
+      } else if (oneway === 1) {
+        this.addEdge(from, to, br, dist, roadClass, weight, false);
+        this.addEdge(to, from, back, dist, roadClass, weight, true);
+      } else {
+        this.addEdge(to, from, back, dist, roadClass, weight, false);
+        this.addEdge(from, to, br, dist, roadClass, weight, true);
+      }
+    }
+  }
+
+  private resolveVertex(
+    lon: number,
+    lat: number,
+    layer: number,
+    brunnel: string,
+    isEndpoint: boolean,
+  ): number {
+    const existing = this.findNodeNear(lon, lat, layer, brunnel, isEndpoint);
+    if (existing >= 0) {
+      if (isEndpoint) this.nodes[existing].endpoint = true;
+      return existing;
+    }
+    const edgeSnap = this.findEdgeSnapNode(lon, lat, layer, brunnel, isEndpoint);
+    if (edgeSnap >= 0) return edgeSnap;
+    return this.createNode(lon, lat, layer, brunnel, isEndpoint);
+  }
+
+  private findEdgeSnapNode(
+    lon: number,
+    lat: number,
+    layer: number,
+    brunnel: string,
+    isEndpoint: boolean,
+  ): number {
+    const latPad = FREE_RIDE.nodeSnapM / 111320;
+    const lonPad =
+      FREE_RIDE.nodeSnapM / Math.max(0.05, 111320 * Math.cos((lat * Math.PI) / 180));
+    const candidates = this.edgesInBox(
+      lon - lonPad,
+      lat - latPad,
+      lon + lonPad,
+      lat + latPad,
+    );
+    let best: { proj: Projection; edge: GraphEdge } | null = null;
+    for (const edge of candidates) {
+      if (this.edgeByKey.get(edge.key) !== edge) continue;
+      const a = this.nodes[edge.from];
+      const b = this.nodes[edge.to];
+      if (a.layer !== layer || b.layer !== layer || a.brunnel !== brunnel || b.brunnel !== brunnel) {
+        continue;
+      }
+      const proj = projectPointToSegment(lon, lat, a.lon, a.lat, b.lon, b.lat);
+      if (proj.t <= 0.001 || proj.t >= 0.999) continue;
+      if (proj.distM > FREE_RIDE.nodeSnapM) continue;
+      if (!best || proj.distM < best.proj.distM) best = { proj, edge };
+    }
+    if (!best) return -1;
+    const nodeId = this.findOrCreateNode(best.proj.lon, best.proj.lat, layer, brunnel, isEndpoint);
+    this.splitDirectedEdge(best.edge, nodeId);
+    const node = this.nodes[nodeId];
+    const tinyLat = 0.5 / 111320;
+    const tinyLon = 0.5 / Math.max(0.05, 111320 * Math.cos((node.lat * Math.PI) / 180));
+    const nearEdges = this.edgesInBox(
+      node.lon - tinyLon,
+      node.lat - tinyLat,
+      node.lon + tinyLon,
+      node.lat + tinyLat,
+    );
+    for (const edge of nearEdges) {
+      if (this.edgeByKey.get(edge.key) !== edge) continue;
+      if (edge.from === nodeId || edge.to === nodeId) continue;
+      const a = this.nodes[edge.from];
+      const b = this.nodes[edge.to];
+      if (a.layer !== layer || b.layer !== layer || a.brunnel !== brunnel || b.brunnel !== brunnel) {
+        continue;
+      }
+      const proj = projectPointToSegment(node.lon, node.lat, a.lon, a.lat, b.lon, b.lat);
+      if (proj.t <= 0.001 || proj.t >= 0.999) continue;
+      if (proj.distM <= 0.5) this.splitDirectedEdge(edge, nodeId);
+    }
+    return nodeId;
+  }
+
+  private splitDirectedEdge(edge: GraphEdge, nodeId: number): boolean {
+    if (this.edgeByKey.get(edge.key) !== edge) return false;
+    if (edge.from === nodeId || edge.to === nodeId) return false;
+    const a = this.nodes[edge.from];
+    const m = this.nodes[nodeId];
+    const b = this.nodes[edge.to];
+    const l1 = haversine(a.lon, a.lat, m.lon, m.lat);
+    const l2 = haversine(m.lon, m.lat, b.lon, b.lat);
+    if (l1 < 0.1 || l2 < 0.1) return false;
+    this.removeEdgeReference(edge);
+    this.addEdge(
+      edge.from,
+      nodeId,
+      bearingDeg(a.lon, a.lat, m.lon, m.lat),
+      l1,
+      edge.roadClass,
+      edge.classWeight,
+      edge.restricted,
+    );
+    this.addEdge(
+      nodeId,
+      edge.to,
+      bearingDeg(m.lon, m.lat, b.lon, b.lat),
+      l2,
+      edge.roadClass,
+      edge.classWeight,
+      edge.restricted,
+    );
+    return true;
+  }
+
+  private removeEdgeReference(edge: GraphEdge): void {
+    const fromNode = this.nodes[edge.from];
+    const index = fromNode ? fromNode.edges.indexOf(edge) : -1;
+    if (index >= 0) fromNode.edges.splice(index, 1);
+    if (this.edgeByKey.get(edge.key) === edge) {
+      this.edgeByKey.delete(edge.key);
+      this.edgeCountValue--;
+    }
+    this.removeEdgeFromSpatial(edge);
+  }
+
+  private findNodeNear(
     lon: number,
     lat: number,
     layer: number,
@@ -360,10 +644,18 @@ export class MainRoadGraph {
         }
       }
     }
-    if (best >= 0) {
-      if (isEndpoint) this.nodes[best].endpoint = true;
-      return best;
-    }
+    return best;
+  }
+
+  private createNode(
+    lon: number,
+    lat: number,
+    layer: number,
+    brunnel: string,
+    isEndpoint: boolean,
+  ): number {
+    const cy = Math.floor(lat / CELL_LAT);
+    const cx = Math.floor(lon / CELL_LON);
     const id = this.nodes.length;
     const node: GraphNode = {
       id,
@@ -380,6 +672,82 @@ export class MainRoadGraph {
     if (list) list.push(id);
     else this.grid.set(key, [id]);
     return id;
+  }
+
+  private findOrCreateNode(
+    lon: number,
+    lat: number,
+    layer: number,
+    brunnel: string,
+    isEndpoint: boolean,
+  ): number {
+    const best = this.findNodeNear(lon, lat, layer, brunnel, isEndpoint);
+    if (best >= 0) {
+      if (isEndpoint) this.nodes[best].endpoint = true;
+      return best;
+    }
+    return this.createNode(lon, lat, layer, brunnel, isEndpoint);
+  }
+
+  private addEdgeToSpatial(edge: GraphEdge): void {
+    const a = this.nodes[edge.from];
+    const b = this.nodes[edge.to];
+    if (!a || !b) return;
+    const minCy = Math.floor(Math.min(a.lat, b.lat) / EDGE_CELL_LAT);
+    const maxCy = Math.floor(Math.max(a.lat, b.lat) / EDGE_CELL_LAT);
+    const minCx = Math.floor(Math.min(a.lon, b.lon) / EDGE_CELL_LON);
+    const maxCx = Math.floor(Math.max(a.lon, b.lon) / EDGE_CELL_LON);
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const key = `${cy}:${cx}`;
+        let set = this.edgeGrid.get(key);
+        if (!set) {
+          set = new Set<GraphEdge>();
+          this.edgeGrid.set(key, set);
+        }
+        set.add(edge);
+      }
+    }
+  }
+
+  private removeEdgeFromSpatial(edge: GraphEdge): void {
+    const a = this.nodes[edge.from];
+    const b = this.nodes[edge.to];
+    if (!a || !b) return;
+    const minCy = Math.floor(Math.min(a.lat, b.lat) / EDGE_CELL_LAT);
+    const maxCy = Math.floor(Math.max(a.lat, b.lat) / EDGE_CELL_LAT);
+    const minCx = Math.floor(Math.min(a.lon, b.lon) / EDGE_CELL_LON);
+    const maxCx = Math.floor(Math.max(a.lon, b.lon) / EDGE_CELL_LON);
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const key = `${cy}:${cx}`;
+        const set = this.edgeGrid.get(key);
+        if (!set) continue;
+        set.delete(edge);
+        if (set.size === 0) this.edgeGrid.delete(key);
+      }
+    }
+  }
+
+  private edgesInBox(
+    minLon: number,
+    minLat: number,
+    maxLon: number,
+    maxLat: number,
+  ): GraphEdge[] {
+    const out = new Set<GraphEdge>();
+    const minCy = Math.floor(minLat / EDGE_CELL_LAT);
+    const maxCy = Math.floor(maxLat / EDGE_CELL_LAT);
+    const minCx = Math.floor(minLon / EDGE_CELL_LON);
+    const maxCx = Math.floor(maxLon / EDGE_CELL_LON);
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const set = this.edgeGrid.get(`${cy}:${cx}`);
+        if (!set) continue;
+        for (const edge of set) out.add(edge);
+      }
+    }
+    return Array.from(out);
   }
 
   private addEdge(
@@ -415,6 +783,7 @@ export class MainRoadGraph {
     this.edgeByKey.set(key, edge);
     this.nodes[from].edges.push(edge);
     this.edgeCountValue++;
+    this.addEdgeToSpatial(edge);
     return true;
   }
 

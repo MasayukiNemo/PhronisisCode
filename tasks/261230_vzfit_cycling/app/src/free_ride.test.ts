@@ -9,7 +9,7 @@ import {
   resolveFreeCadence,
   type RoadFeatureLike,
 } from './free_ride';
-import { bearingDeg } from './route';
+import { bearingDeg, haversine } from './route';
 import {
   decodeRoadTile,
   fetchRoadTile,
@@ -274,6 +274,59 @@ describe('MainRoadGraph filtering and construction', () => {
     expect(g.chooseForward(center, west, incoming, 'left')?.to).toBe(north);
     expect(g.chooseForward(center, west, incoming, 'right')?.to).toBe(south);
     expect(g.chooseForward(center, west, incoming, 'auto')?.to).toBe(east);
+  });
+
+  it('connects roads that cross in their interiors (simplified tile geometry without shared vertices)', () => {
+    const g = new MainRoadGraph();
+    g.addFeatures([
+      line([xy(-100, 0), xy(100, 0)], { class: 'primary' }),
+      line([xy(0, -100), xy(0, 100)], { class: 'secondary' }),
+    ]);
+    const center = g.nearestNode(xy(0, 0)[0], xy(0, 0)[1]);
+    expect(center).not.toBeNull();
+    const west = g.nearestNode(xy(-100, 0)[0], xy(-100, 0)[1])!;
+    const north = g.nearestNode(xy(0, 100)[0], xy(0, 100)[1])!;
+    const south = g.nearestNode(xy(0, -100)[0], xy(0, -100)[1])!;
+    const incoming = bearingDeg(xy(-100, 0)[0], xy(-100, 0)[1], xy(0, 0)[0], xy(0, 0)[1]);
+    const opts = g.branchOptions(center!, west, incoming);
+    expect(opts).not.toBeNull();
+    expect(opts!.left?.edge.to).toBe(north);
+    expect(opts!.right?.edge.to).toBe(south);
+    expect(opts!.auto.edge.to).toBe(g.nearestNode(xy(100, 0)[0], xy(100, 0)[1]));
+  });
+
+  it('splits a road when another road ends on its interior (T-junction)', () => {
+    const g = new MainRoadGraph();
+    g.addFeatures([
+      line([xy(-100, 0), xy(100, 0)], { class: 'primary' }),
+      line([xy(0, 0), xy(0, 100)], { class: 'tertiary' }),
+    ]);
+    const center = g.nearestNode(xy(0, 0)[0], xy(0, 0)[1]);
+    expect(center).not.toBeNull();
+    const north = g.nearestNode(xy(0, 100)[0], xy(0, 100)[1])!;
+    const incomingFromNorth = bearingDeg(
+      xy(0, 100)[0],
+      xy(0, 100)[1],
+      xy(0, 0)[0],
+      xy(0, 0)[1],
+    );
+    const opts = g.branchOptions(center!, north, incomingFromNorth)!;
+    expect(opts.left).toBeDefined();
+    expect(opts.right).toBeDefined();
+    expect(g.chooseForward(center!, north, incomingFromNorth, 'left')).not.toBeNull();
+  });
+
+  it('keeps interior crossings at different layers/brunnels grade-separated', () => {
+    const g = new MainRoadGraph();
+    g.addFeatures([
+      line([xy(-100, 0), xy(100, 0)], { class: 'primary', layer: 0 }),
+      line([xy(0, -100), xy(0, 100)], { class: 'primary', layer: 1, brunnel: 'bridge' }),
+    ]);
+    const center = xy(0, 0);
+    expect(
+      g.nodes.filter((n) => haversine(center[0], center[1], n.lon, n.lat) < 3),
+    ).toHaveLength(0);
+    expect(g.edgeCount).toBe(4);
   });
 });
 
