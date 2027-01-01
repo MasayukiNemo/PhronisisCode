@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-Windows または macOS の Chrome または Edge で http://localhost:5173/ を開く（Web Bluetooth は HTTPS または localhost が必要）。macOS の詳細手順（Kai 向け）は [MAC_SETUP.md](MAC_SETUP.md) を参照。
+Windows または macOS の Chrome または Edge で http://localhost:5173/ を開く（Web Bluetooth は HTTPS または localhost が必要）。macOS の詳細手順（Kai 向け）は [MAC_SETUP.md](MAC_SETUP.md) を参照。Windows は `play.bat` をダブルクリックすると、サーバー起動とブラウザ表示をまとめて行える（既に起動中ならブラウザだけ開く）。
 
 その他のコマンド:
 
