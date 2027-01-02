@@ -9,6 +9,7 @@ const BASE_RETRY_MS = 1000;
 const MAX_RETRY_MS = 5000;
 const MAX_HIDDEN_RETRY_MS = 10000;
 const INITIAL_BRIDGE_RETRY_MS = 10000;
+const ATTACH_TIMEOUT_MS = 4000;
 
 interface RememberedDevice {
   id: string;
@@ -37,6 +38,34 @@ function writeRememberedDevice(device: BluetoothDevice): void {
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * macOS Chrome can leave gatt.connect() pending forever while the sensor sleeps.
+ * Bound each GATT await so the retry loop can cancel the pending connect and try again.
+ */
+function withTimeout<T>(
+  promise: Promise<T>,
+  label: string,
+  timeoutMs = ATTACH_TIMEOUT_MS,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const err = new Error(`${label}がタイムアウトしました（${timeoutMs}ms）`);
+      err.name = 'TimeoutError';
+      reject(err);
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err: unknown) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
 }
 
 function isPermanentConnectError(e: unknown): boolean {
@@ -326,6 +355,10 @@ export class BleCadenceSensor implements CadenceSource {
         attempt++;
         const base = Math.min(MAX_RETRY_MS, BASE_RETRY_MS + (attempt - 1) * 500);
         const delay = document.hidden ? Math.min(MAX_HIDDEN_RETRY_MS, base * 2) : base;
+        const reason = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+        console.warn(
+          `[ble] reconnect attempt ${attempt} failed (${device.name || 'CAD70'}): ${reason}; retry in ${delay}ms`,
+        );
         await sleepMs(delay);
       }
     }
@@ -349,14 +382,20 @@ export class BleCadenceSensor implements CadenceSource {
   private async attach(device: BluetoothDevice, token: number): Promise<void> {
     let characteristic: BluetoothRemoteGATTCharacteristic | null = null;
     try {
-      const server = await device.gatt?.connect();
+      const server = await withTimeout(Promise.resolve(device.gatt?.connect()), 'GATT接続');
       if (!server) throw new Error('GATT接続に失敗しました');
       if (token !== this.loopToken) {
         this.cleanupOrphan(device);
         return;
       }
-      const service = await server.getPrimaryService(CSC.service);
-      const ch = await service.getCharacteristic(CSC.measurement);
+      const service = await withTimeout(
+        server.getPrimaryService(CSC.service),
+        'プライマリサービス取得',
+      );
+      const ch = await withTimeout(
+        service.getCharacteristic(CSC.measurement),
+        'キャラクタリスティック取得',
+      );
       if (token !== this.loopToken) {
         this.cleanupOrphan(device);
         return;
@@ -368,7 +407,7 @@ export class BleCadenceSensor implements CadenceSource {
       this.characteristic = ch;
       ch.addEventListener('characteristicvaluechanged', this.onValue);
       this.resetCadence();
-      await ch.startNotifications();
+      await withTimeout(ch.startNotifications(), '通知開始');
       if (token !== this.loopToken) {
         if (this.characteristic === ch) {
           ch.removeEventListener('characteristicvaluechanged', this.onValue);
@@ -392,11 +431,12 @@ export class BleCadenceSensor implements CadenceSource {
         characteristic.removeEventListener('characteristicvaluechanged', this.onValue);
         this.characteristic = null;
       }
-      if (token === this.loopToken && device.gatt?.connected) {
+      if (token === this.loopToken) {
         // Do not let our own cleanup fire onDisconnected and restart the loop.
         device.removeEventListener('gattserverdisconnected', this.onDisconnected);
         try {
-          device.gatt.disconnect();
+          // Always disconnect (even when connected === false) so a pending connect is cancelled.
+          device.gatt?.disconnect();
         } catch {
           /* ignore */
         }
@@ -480,12 +520,11 @@ export class BleCadenceSensor implements CadenceSource {
       }
       const device = this.knownDevice;
       device?.removeEventListener('gattserverdisconnected', this.onDisconnected);
-      if (device?.gatt?.connected) {
-        try {
-          device.gatt.disconnect();
-        } catch {
-          /* ignore */
-        }
+      try {
+        // Cancel even a pending connect (connected === false).
+        device?.gatt?.disconnect();
+      } catch {
+        /* ignore */
       }
       this.setState('idle', '待機をやめました（未接続）');
     }
@@ -505,7 +544,12 @@ export class BleCadenceSensor implements CadenceSource {
       this.resetCadence();
       if (device) {
         device.removeEventListener('gattserverdisconnected', this.onDisconnected);
-        if (device.gatt?.connected) device.gatt.disconnect();
+        try {
+          // Cancel even a pending connect (connected === false).
+          device.gatt?.disconnect();
+        } catch {
+          /* ignore */
+        }
       }
     } catch {
       /* ignore disconnect errors */
