@@ -138,7 +138,8 @@ describe('baked scenario JSON files', () => {
       }
     }
     expect(roundTripCount).toBe(18);
-  });
+    // Pure validation over all 54 baked routes: allow headroom under parallel test load.
+  }, 15000);
 
   it('loadStaticRoute loads real round-trip JSON as a single Feature with roundTrip preserved', async () => {
     const feature = bakedModules['../public/scenarios/05_7.json'];

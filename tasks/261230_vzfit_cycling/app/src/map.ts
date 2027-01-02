@@ -110,6 +110,9 @@ export class MapView {
   private clickHandler: ((p: LonLat) => void) | null = null;
   private clickEnabled = true;
   private extrusionLayerIds: string[] = [];
+  /** Original Liberty line-width expressions for road layers, restored outside ride view. */
+  private roadBaseLineWidths = new Map<string, unknown>();
+  private rideRoadWidthApplied = false;
   private requestedBuildingScale: number | null = null;
   private appliedBuildingScale: number | null = null;
   private readonly container: HTMLElement;
@@ -299,6 +302,8 @@ export class MapView {
   private polishStyle(): void {
     const layers = this.map.getStyle().layers ?? [];
     this.extrusionLayerIds = [];
+    this.roadBaseLineWidths.clear();
+    this.rideRoadWidthApplied = false;
     this.appliedBuildingScale = null;
     const excludeParking: FilterSpecification = [
       '!',
@@ -334,20 +339,33 @@ export class MapView {
         this.extrusionLayerIds.push(layer.id);
         this.map.setPaintProperty(layer.id, 'fill-extrusion-opacity', 1);
       }
-      // Double all road widths at ride zoom; major roads keep an extra hierarchy factor.
-      if (layer.type === 'line') {
-        const factor = roadWidthFactor(layer.id);
-        if (factor !== null) {
-          const width = this.map.getPaintProperty(layer.id, 'line-width');
-          const scaled = scaleRoadWidthExpression(width, factor);
-          if (scaled !== undefined) {
-            // MapLibre accepts the interpolate expression array at runtime; its TS overload
-            // for a literal property name expects the narrower property value type.
-            this.map.setPaintProperty(layer.id, 'line-width', scaled as unknown as number);
-          }
-        }
+      // Remember original road widths; only the 3D ride view applies the ride scale.
+      if (layer.type === 'line' && roadWidthFactor(layer.id) !== null) {
+        const width = this.map.getPaintProperty(layer.id, 'line-width');
+        if (width !== undefined) this.roadBaseLineWidths.set(layer.id, width);
       }
     }
+    if (this.rideRoute) this.applyRideRoadWidths(true);
+  }
+
+  /** Thicken roads only in the 3D ride view; restore the stock widths on the normal map. */
+  private applyRideRoadWidths(active: boolean): void {
+    if (!this.styleReady || this.rideRoadWidthApplied === active) return;
+    for (const [id, base] of this.roadBaseLineWidths) {
+      if (active) {
+        const factor = roadWidthFactor(id);
+        if (factor === null) continue;
+        const scaled = scaleRoadWidthExpression(base, factor);
+        if (scaled !== undefined) {
+          // MapLibre accepts the interpolate expression array at runtime; its TS overload
+          // for a literal property name expects the narrower property value type.
+          this.map.setPaintProperty(id, 'line-width', scaled as unknown as number);
+        }
+      } else {
+        this.map.setPaintProperty(id, 'line-width', base as unknown as number);
+      }
+    }
+    this.rideRoadWidthApplied = active;
   }
 
   /** Switch between the original simple map and the richer scenery look without reloading the style. */
@@ -981,6 +999,7 @@ export class MapView {
     this.transitEmptyTries = 0;
     this.lastTransitRefreshAt = 0;
     if (this.styleReady) {
+      this.applyRideRoadWidths(true);
       this.ensureRouteLayers();
       this.setRouteData(lineFeature(route));
       const transitSrc = this.map.getSource(TRANSIT_SOURCE) as GeoJSONSource | undefined;
@@ -1133,6 +1152,7 @@ export class MapView {
 
   leaveRide(): void {
     this.setTransitVisibility(false);
+    this.applyRideRoadWidths(false);
     this.rideRoute = null;
     this.roadTileCache.clear();
     this.roadTileFailures.clear();

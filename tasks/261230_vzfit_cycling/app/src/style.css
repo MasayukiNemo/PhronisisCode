@@ -784,6 +784,18 @@ button.wide {
   font-weight: 700;
 }
 
+/* Keep the minimap pills readable on hover over the light map (the global hover
+   rule would otherwise replace the dark translucent background with a pale one). */
+.minimap-ui button:hover:not(:disabled) {
+  background: rgba(8, 14, 28, 0.96);
+  border-color: rgba(160, 200, 255, 0.7);
+}
+
+.minimap-ui button.active:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: transparent;
+}
+
 .minimap-zoom-label {
   min-width: 34px;
   text-align: center;

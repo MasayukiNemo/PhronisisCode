@@ -1,11 +1,12 @@
 /**
- * Ride-view road hierarchy: Liberty's line widths stop at zoom 20, where residential
- * streets (18px) end up as wide as trunk/primary roads (18px). Every road is doubled,
- * and major roads also keep their hierarchy factor so arterials stay clearly wider.
+ * Ride-view (3D camera) road hierarchy: Liberty's line widths stop at zoom 20, where
+ * residential streets (18px) end up as wide as trunk/primary roads (18px). Only the
+ * ride view applies this scale; normal 2D map/setup roads keep the original widths.
+ * Every road is widened, and major roads keep their hierarchy factor so arterials stay wider.
  */
 export const ROAD_WIDTH_SCALE = {
-  /** Every road/bridge/tunnel width is doubled from the Liberty defaults. */
-  allRoads: 2,
+  /** Every road/bridge/tunnel width is multiplied from the Liberty defaults (ride view only). */
+  allRoads: 2.4,
   motorwayTrunkPrimary: 1.7,
   secondaryTertiary: 1.6,
   linkRamp: 1.4,

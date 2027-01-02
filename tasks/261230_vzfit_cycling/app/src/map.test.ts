@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildRoute } from './route';
+import { ROAD_WIDTH_SCALE } from './roadwidth';
 
 const fakeState = vi.hoisted(() => ({ maps: [] as any[], markers: [] as any[] }));
 const roadTileFetch = vi.hoisted(() => vi.fn());
@@ -248,6 +249,38 @@ describe('MapView style-load safety', () => {
     expect(routeSource.setDataCalls[0].geometry.type).toBe('LineString');
     view.resetRideTransit();
     expect(transit.setDataCalls.at(-1)).toEqual({ type: 'FeatureCollection', features: [] });
+  });
+
+  it('applies thicker road widths only during the ride and restores the map widths on leave', () => {
+    const { view, map } = makeView();
+    const base = ['interpolate', ['exponential', 1.2], ['zoom'], 5, 0, 20, 18];
+    map.paint.set('road_minor:line-width', base);
+    map.styleLoaded = true;
+    map.emit('load');
+    // Normal 2D map keeps the stock Liberty widths.
+    expect(map.paint.get('road_minor:line-width')).toBe(base);
+
+    view.enterRide(sampleRoute());
+    const rideWidth = map.paint.get('road_minor:line-width') as unknown[];
+    expect(rideWidth).not.toBe(base);
+    expect(rideWidth[6]).toBeCloseTo(18 * ROAD_WIDTH_SCALE.allRoads, 5);
+
+    view.leaveRide();
+    expect(map.paint.get('road_minor:line-width')).toBe(base);
+  });
+
+  it('applies ride road widths on style load when enterRide ran before load', () => {
+    const { view, map } = makeView();
+    const base = ['interpolate', ['linear'], ['zoom'], 20, 18];
+    map.paint.set('road_minor:line-width', base);
+    view.enterRide(sampleRoute());
+    map.styleLoaded = true;
+    map.emit('load');
+    const rideWidth = map.paint.get('road_minor:line-width') as unknown[];
+    expect(rideWidth).not.toBe(base);
+    expect(rideWidth[4]).toBeCloseTo(18 * ROAD_WIDTH_SCALE.allRoads, 5);
+    view.leaveRide();
+    expect(map.paint.get('road_minor:line-width')).toBe(base);
   });
 
   it('enterRide clears an existing transit source before refreshing', () => {
