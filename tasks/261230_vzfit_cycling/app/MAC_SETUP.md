@@ -37,6 +37,8 @@ npm run dev
 ```
 
 - `npm run dev` → Chrome または Edge で `http://localhost:5173/` を開く
+- ダブルクリック起動: `play.command` を Finder でダブルクリックすると、Node の存在確認・初回 `npm install`・サーバー起動・ブラウザ表示をまとめて行う（実行権限が外れている場合のみ `chmod +x play.command`、または右クリック →「開く」）。既に起動中ならブラウザだけを開く。ブラウザは Google Chrome があれば Chrome、無ければ既定のブラウザ。停止はターミナルで Ctrl+C またはウィンドウを閉じる
+- CAD70 実測を使う場合は `play.command` とは別に `tools/cad70_bridge.command` を起動する（無くてもデモ走行できる）
 - 本番ビルド確認: `npm run preview` → `http://localhost:4173/`
 - 期待結果: typecheck PASS、全テスト PASS（件数は実行時に確認）、build PASS
 - ヘルスチェック（リポジトリルート基準のスクリプト）:
@@ -86,10 +88,13 @@ python -m pip install bleak
   python tools/cad70_bridge.py
   ```
 - または `tools/cad70_bridge.command` をダブルクリック（初回だけ `chmod +x tools/cad70_bridge.command`、または Finder で右クリック →「開く」）。`.command` は `app/.venv/bin/python` か `tools/.venv/bin/python` があればそれを優先し、無ければ `python3` を使う。
+- Mac では Finder から `tools/cad70_bridge.command` をダブルクリック（Terminal.app 経由）して起動するのを推奨する。非 Terminal のシェル（OpenCode や VS Code の統合ターミナル等）から `.venv/bin/python tools/cad70_bridge.py` を直接起動すると落ちることがある（詳細は 4-3）
 
 ### 4-3. macOS の Bluetooth 許可
 
 初回起動時に macOS が Bluetooth の許可を求める。「システム設定 → プライバシーとセキュリティ → Bluetooth」で、使っているターミナル（ターミナル / iTerm など）を許可する。許可しないとスキャンが空のまま、または権限エラーになる。Chrome / Edge を直接 Web Bluetooth で使う場合も、Chrome / Edge を Bluetooth 許可対象にする。
+
+Mac 固有の注意: この Mac では、非 Terminal のシェル（OpenCode や VS Code の統合ターミナル等）から `.venv/bin/python tools/cad70_bridge.py` を直接起動すると、数秒後に SIGABRT（`Abort trap: 6`、exit 134）で落ちる。クラッシュログ（`~/Library/Logs/DiagnosticReports/Python-*.ips`）の termination は TCC 由来で「NSBluetoothAlwaysUsageDescription が Info.plist に無い」であり、Homebrew Python 3.12 の venv でも同様に落ちる。一方、Finder から `tools/cad70_bridge.command` をダブルクリック（Terminal.app 経由）すると 20 秒以上安定稼働し `/cadence` も正常応答する。Mac では Terminal.app 経由の `.command` 起動を使い、非 Terminal シェルからの直接 Python 起動は避ける。
 
 ### 4-4. 動作確認
 
@@ -128,6 +133,7 @@ Chrome または Edge で `http://localhost:5173/`（または `4173`）を開�
 | `python3: command not found` / 古すぎる | Python 3.9 以上を python.org または Homebrew で入れる。`python3 --version` 確認 |
 | `ModuleNotFoundError: bleak` | `source .venv/bin/activate` を忘れているか未インストール。`python -m pip install bleak` |
 | ブリッジのスキャンが空・権限エラー | システム設定の Bluetooth 許可を確認。iGPSPORT アプリ等の接続を切る。CAD70 のペダルを回して起こす |
+| ブリッジが `Abort trap: 6` / exit 134 で落ちる（`Python-*.ips` に NSBluetoothAlwaysUsageDescription） | 非 Terminal シェルから直接起動した場合の TCC 制約。Finder から `tools/cad70_bridge.command` をダブルクリックして Terminal.app 経由で起動する |
 | アプリがブリッジを使わない | `curl -s http://127.0.0.1:8765/cadence` が返るか確認。ページを再読込。CORS/PNA ヘッダはブリッジ側で返却済み |
 | `Cannot listen on 127.0.0.1:8765` | 既にブリッジが起動中。`lsof -nP -iTCP:8765 -sTCP:LISTEN` で確認して止めるか、そのまま使う |
 | Safari で CAD70 が見つからない | Safari は Web Bluetooth 非対応。Chrome または Edge を使う |
@@ -136,7 +142,7 @@ Chrome または Edge で `http://localhost:5173/`（または `4173`）を開�
 
 ## 8. Mac と Windows の差分まとめ
 
-- 起動スクリプト: Windows は `tools/cad70_bridge.bat`、Mac は `tools/cad70_bridge.command` または `python3 tools/cad70_bridge.py`
+- 起動スクリプト: アプリ本体は Windows が `play.bat`、Mac が `play.command`。CAD70 ブリッジは Windows が `tools/cad70_bridge.bat`、Mac が `tools/cad70_bridge.command` または `python3 tools/cad70_bridge.py`
 - Python コマンド名: Windows は `python`、Mac は `python3`（venv 内は `python`）
 - Bluetooth 許可: Windows は OS 設定/ブラウザ側、Mac は「システム設定 → プライバシーとセキュリティ → Bluetooth」でターミナル/Chrome/Edge を許可
 - ブラウザ: どちらも Chrome / Edge 推奨。Safari は Web Bluetooth 非対応

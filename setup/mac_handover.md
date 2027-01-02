@@ -66,7 +66,7 @@ opencode --version  # または opencode が起動すること
 
 注意:
 - `python` は `python3` で呼ぶ。`pip` は `pip3`
-- Node.js は Code では不要（Electron を使わない）。Core で使っていても Code には影響しない。ただし VZfit アプリ（`tasks/261230_vzfit_cycling/app`）を動かす場合は Node.js `^20.19.0` または `>=22.12.0` が別途必要（`tasks/261230_vzfit_cycling/app/MAC_SETUP.md` 参照）
+- Node.js は Code では不要（Electron を使わない）。Core で使っていても Code には影響しない。ただし VZfit アプリ（`tasks/261230_vzfit_cycling/app`）を動かす場合は Node.js `^22.12.0 || ^24.0.0 || >=26.0.0` が別途必要（`tasks/261230_vzfit_cycling/app/MAC_SETUP.md` 参照）
 - Windows で必要だった VC++ランタイム、Node.js、cert.pfx、Developer Mode は Mac では不要
 
 ### Phase 2: クローン
