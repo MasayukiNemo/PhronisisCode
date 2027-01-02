@@ -63,6 +63,7 @@ function largeGridFeatures(): RoadFeatureLike[] {
 
 function fakePad(options: {
   axis?: number;
+  axisY?: number;
   pressed?: number[];
   mapping?: string;
   buttonCount?: number;
@@ -77,7 +78,7 @@ function fakePad(options: {
   return {
     id: 'fake',
     mapping: options.mapping ?? 'standard',
-    axes: [options.axis ?? 0],
+    axes: [options.axis ?? 0, options.axisY ?? 0],
     buttons,
   } as unknown as Gamepad;
 }
@@ -249,6 +250,18 @@ describe('MainRoadGraph filtering and construction', () => {
     ]);
     expect(g2.stats().nodes).toBe(3);
     expect(g2.edgeCount).toBe(4);
+
+    // Tile geometry can offset a bridge endpoint ~2m from the approach road endpoint;
+    // shared endpoints within the normal snap tolerance must still connect.
+    const g3 = new MainRoadGraph();
+    g3.addFeatures([
+      line([xy(-100, 0), xy(2, 0)], { class: 'tertiary', layer: 0 }),
+      line([xy(0, 0), xy(100, 0)], { class: 'tertiary', brunnel: 'bridge', layer: 1 }),
+    ]);
+    expect(g3.stats().nodes).toBe(3);
+    expect(g3.edgeCount).toBe(4);
+    const bridgeApproach = g3.nearestNode(xy(0, 0)[0], xy(0, 0)[1])!;
+    expect(g3.node(bridgeApproach).edges.length).toBeGreaterThanOrEqual(2);
   });
 
   it('picks main-road straight as auto and exposes left/right branch options', () => {
@@ -269,6 +282,8 @@ describe('MainRoadGraph filtering and construction', () => {
     expect(opts.candidates.length).toBe(3);
     expect(opts.auto.direction).toBe('straight');
     expect(opts.auto.edge.to).toBe(east);
+    expect(opts.straight?.edge.to).toBe(east);
+    expect(g.chooseForward(center, west, incoming, 'straight')?.to).toBe(east);
     expect(opts.left?.edge.to).toBe(north);
     expect(opts.right?.edge.to).toBe(south);
     expect(g.chooseForward(center, west, incoming, 'left')?.to).toBe(north);
@@ -396,6 +411,43 @@ describe('FreeRider route planning and branch replanning', () => {
     expect(rider.start()).toBe(true);
     expect(rider.route!.points.every((p) => p.ele === 0)).toBe(true);
     expect(rider.route!.elevationFetched).toBe(false);
+  });
+
+  it('switches back to straight after a left/right choice and rejects straight without one', () => {
+    const rider = new FreeRider({ lon: xy(-200, 0)[0], lat: xy(-200, 0)[1] });
+    rider.addRoadFeatures([
+      line([xy(-200, 0), xy(0, 0)], { class: 'primary' }),
+      line([xy(0, 0), xy(200, 0)], { class: 'primary' }),
+      line([xy(0, 0), xy(0, -200)], { class: 'secondary' }),
+    ]);
+    expect(rider.start()).toBe(true);
+    const info = rider.nextBranch(0)!;
+    expect(info.straight).toBeDefined();
+    expect(info.right).toBeDefined();
+
+    const right = rider.chooseBranch(0, 'right');
+    expect(right.ok).toBe(true);
+    expect(right.changed).toBe(true);
+    expect(rider.route!.points.some((p) => Math.abs(p.lon - xy(0, -200)[0]) < 1e-7 && Math.abs(p.lat - xy(0, -200)[1]) < 1e-7)).toBe(true);
+
+    const straight = rider.chooseBranch(0, 'straight');
+    expect(straight.ok).toBe(true);
+    expect(straight.changed).toBe(true);
+    const route = rider.route!;
+    expect(route.points.some((p) => Math.abs(p.lon - xy(200, 0)[0]) < 1e-7 && Math.abs(p.lat - xy(200, 0)[1]) < 1e-7)).toBe(true);
+    expect(route.points.some((p) => Math.abs(p.lon - xy(0, -200)[0]) < 1e-7 && Math.abs(p.lat - xy(0, -200)[1]) < 1e-7)).toBe(false);
+    expect(rider.nextBranch(0)?.preference).toBe('straight');
+    expect(rider.chooseBranch(0, 'straight').changed).toBe(false);
+
+    // A fork with left/right but no straight continuation rejects the straight choice cleanly.
+    const tRider = new FreeRider({ lon: xy(-200, 0)[0], lat: xy(-200, 0)[1] });
+    tRider.addRoadFeatures([
+      line([xy(-200, 0), xy(0, 0)], { class: 'primary' }),
+      line([xy(0, 0), xy(0, 200)], { class: 'primary' }),
+      line([xy(0, 0), xy(0, -200)], { class: 'secondary' }),
+    ]);
+    expect(tRider.start()).toBe(true);
+    expect(tRider.chooseBranch(0, 'straight')).toMatchObject({ ok: false, reason: 'no-route' });
   });
 
   it('starts an open-ended route on major roads and plans ahead', () => {
@@ -646,6 +698,22 @@ describe('Free ride hint formatting', () => {
     });
     expect(auto).toContain('おまかせ（右へ）');
     expect(auto).toContain('← 左 / → 右');
+
+    const straightBranch = {
+      distanceM: 80,
+      preference: 'straight',
+      auto: { direction: 'right' },
+      left: {},
+      straight: {},
+      right: {},
+    } as never;
+    expect(freeHintText({ ...base, branch: straightBranch })).toContain('直進（選択中）');
+    expect(
+      freeHintText({
+        ...base,
+        branch: { ...(straightBranch as object), preference: 'auto' } as never,
+      }),
+    ).toContain('← 左 / ↑ 直進 / → 右');
   });
 
   it('keeps a selected future branch visible before the 150m prompt window', () => {
@@ -660,6 +728,19 @@ describe('Free ride hint formatting', () => {
       } as never,
     });
     expect(text).toBe('次の分岐は右を選択中（あと320m）');
+    expect(
+      freeHintText({
+        ...base,
+        branch: {
+          distanceM: 320,
+          preference: 'straight',
+          auto: { direction: 'right' },
+          left: {},
+          straight: {},
+          right: {},
+        } as never,
+      }),
+    ).toBe('次の分岐は直進を選択中（あと320m）');
     // An automatic preference far away shows normal operation hints instead.
     expect(
       freeHintText({
@@ -704,6 +785,7 @@ describe('Free ride cadence and pad controls', () => {
     const none = readFreePad([null, undefined], memory);
     expect(none.hasPad).toBe(false);
     expect(none.left).toBe(false);
+    expect(none.straight).toBe(false);
 
     const light = readFreePad([fakePad({ axis: -0.3 })], memory);
     expect(light.left).toBe(false);
@@ -717,6 +799,20 @@ describe('Free ride cadence and pad controls', () => {
     const right = readFreePad([fakePad({ axis: 0.9 })], memory);
     expect(right.right).toBe(true);
     expect(readFreePad([fakePad({ axis: 0.9 })], memory).right).toBe(false);
+
+    const stickUp = readFreePad([fakePad({ axisY: -0.8 })], memory);
+    expect(stickUp.straight).toBe(true);
+    expect(readFreePad([fakePad({ axisY: -0.8 })], memory).straight).toBe(false);
+    expect(readFreePad([fakePad({ axisY: -0.1 })], memory).straight).toBe(false);
+    expect(readFreePad([fakePad({ pressed: [12] })], memory).straight).toBe(true);
+    expect(readFreePad([fakePad({ pressed: [12] })], memory).straight).toBe(false);
+    // Diagonal stick: left/right takes priority over straight.
+    const diagLeft = readFreePad([fakePad({ axis: -0.8, axisY: -0.8 })], memory);
+    expect(diagLeft.left).toBe(true);
+    expect(diagLeft.straight).toBe(false);
+    const diagRight = readFreePad([fakePad({ axis: 0.8, axisY: -0.8 })], memory);
+    expect(diagRight.right).toBe(true);
+    expect(diagRight.straight).toBe(false);
 
     const actions = readFreePad(
       [fakePad({ pressed: [1, 2, 3, 9] })],

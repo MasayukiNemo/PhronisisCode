@@ -6,7 +6,7 @@
  */
 export const ROAD_WIDTH_SCALE = {
   /** Every road/bridge/tunnel width is multiplied from the Liberty defaults (ride view only). */
-  allRoads: 2.4,
+  allRoads: 3.5,
   motorwayTrunkPrimary: 1.7,
   secondaryTertiary: 1.6,
   linkRamp: 1.4,

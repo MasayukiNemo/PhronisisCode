@@ -8,7 +8,7 @@ import {
 describe('road width scaling', () => {
   it('widens every road class in ride view and keeps the hierarchy factors for major roads', () => {
     const all = ROAD_WIDTH_SCALE.allRoads;
-    expect(all).toBe(2.4);
+    expect(all).toBe(3.5);
     expect(roadWidthFactor('road_trunk_primary')).toBeCloseTo(all * 1.7, 6);
     expect(roadWidthFactor('bridge_motorway')).toBeCloseTo(all * 1.7, 6);
     expect(roadWidthFactor('tunnel_trunk_primary_casing')).toBeCloseTo(all * 1.7, 6);

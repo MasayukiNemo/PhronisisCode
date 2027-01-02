@@ -2061,7 +2061,7 @@ function toggleFreeCruise(): void {
   updateRideSourceDisplay();
 }
 
-function handleFreeBranch(direction: 'left' | 'right' | 'auto'): void {
+function handleFreeBranch(direction: 'left' | 'straight' | 'right' | 'auto'): void {
   if (!freeMode || ridePaused || !freeRider || !engine) return;
   const branch = freeRider.nextBranch(engine.s);
   if (!branch) {
@@ -2074,7 +2074,11 @@ function handleFreeBranch(direction: 'left' | 'right' | 'auto'): void {
       setFreeHint('まもなく交差点です。次の分岐で選べます', 1800);
     } else if (result.reason === 'no-route') {
       setFreeHint(
-        direction === 'left' ? '左に大きな道はありません' : '右に大きな道はありません',
+        direction === 'left'
+          ? '左に大きな道はありません'
+          : direction === 'right'
+            ? '右に大きな道はありません'
+            : '直進できる大きな道はありません',
         1800,
       );
     } else {
@@ -2082,7 +2086,14 @@ function handleFreeBranch(direction: 'left' | 'right' | 'auto'): void {
     }
     return;
   }
-  const label = direction === 'left' ? '左折' : direction === 'right' ? '右折' : 'おまかせ';
+  const label =
+    direction === 'left'
+      ? '左折'
+      : direction === 'right'
+        ? '右折'
+        : direction === 'straight'
+          ? '直進'
+          : 'おまかせ';
   if (result.changed) {
     refreshFreeRouteViews(true);
     // Replanning only changes the visible tail if the branch is inside the current page.
@@ -2094,7 +2105,7 @@ function handleFreeBranch(direction: 'left' | 'right' | 'auto'): void {
     setFreeHint(
       direction === 'auto'
         ? 'おまかせに戻しました'
-        : `${label}を選択しました（次の交差点）｜変更は ← →`,
+        : `${label}を選択しました（次の交差点）｜変更は ← → / ↑`,
       2200,
     );
   } else {
@@ -2300,8 +2311,8 @@ function updateNavigationHud(pos: RoutePoint): void {
     const selected = freeBranch.preference !== 'auto';
     main = `${distLabel} ${dirLabel}${selected ? '（選択中）' : ''}`;
     sub = selected
-      ? '選択中｜← → で変更 / ↓・X でおまかせ'
-      : `おまかせ（${freeBranchAutoLabel(freeBranch)}）｜← → / スティックで変更`;
+      ? '選択中｜← → / ↑ で変更 / ↓・X でおまかせ'
+      : `おまかせ（${freeBranchAutoLabel(freeBranch)}）｜← → / ↑ 直進 / スティックで変更`;
     svg =
       dir === 'left'
         ? GUIDE_ICON_LEFT
@@ -2673,6 +2684,7 @@ function frameStep(now: number): void {
     if (!ridePaused) {
       if (reading.cruiseToggle) toggleFreeCruise();
       if (reading.left) handleFreeBranch('left');
+      if (reading.straight) handleFreeBranch('straight');
       if (reading.right) handleFreeBranch('right');
       if (reading.auto) handleFreeBranch('auto');
     }
@@ -3187,6 +3199,12 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (ridePaused || !freeMode) return;
+  if (e.code === 'ArrowUp' && sensor.connected) {
+    if (e.repeat) return;
+    e.preventDefault();
+    handleFreeBranch('straight');
+    return;
+  }
   if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'ArrowDown') {
     if (e.repeat) return;
     e.preventDefault();

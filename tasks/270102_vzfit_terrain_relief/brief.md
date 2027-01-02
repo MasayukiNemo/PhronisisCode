@@ -37,7 +37,7 @@
 | 実験段階 | Stage0基盤→Stage1 hillshade→Stage2 terrain低誇張（本タスクで実装・既定OFF）、Stage3の定量性能/体感評価は次段階 | 走行フルterrainを既定ONで導入 | pitch88/zoom24.7の既知崩壊・RTT/メモリ負荷リスクがあるため、まずユーザーが明示ONで比較・OFFで即復帰できる状態にする |
 
 ## 検証
-- typecheck PASS、テスト289件/28ファイル PASS（既存238件不変＋relief 20件＋DEMタイル/フリー標高/engine 11件＋起伏ガイド・プロファイル・一時停止表示18件＋3D走行専用道路幅の適用/復元2件）、build PASS、health 5/5 PASS。※`scenarios.test`の重量テストは既定worker並列の負荷で5秒timeoutになる環境揺らぎあり（単体/低並列ではPASS）。
+- typecheck PASS、テスト290件/28ファイル PASS（既存238件不変＋relief 20件＋DEMタイル/フリー標高/engine 11件＋起伏ガイド・プロファイル・一時停止表示18件＋3D走行専用道路幅の適用/復元2件＋橋端点接続・直進選択1件）、build PASS、health 5/5 PASS。※`scenarios.test`の重量テストは既定worker並列の負荷で5秒timeoutになる環境揺らぎあり（単体/低並列ではPASS）。
 - preview/開発ブラウザ実測: 既定OFFでDEMリクエスト0、ONでAWS DEM取得（hillshade/terrain適用）、OFFでsource/layer/terrain完全解除、シンプル切替で自動OFF＋ボタン無効＋理由表示、地形ONのスクリーンショット取得、新規コンソールエラー0（既知の未起動ブリッジ8765のみ）。
 - ブラウザ（dev 5173・フリー走行）: 起伏ON（terrain）で開始するとプロファイルが起伏を描画（polylineのy幅67px）、HUD勾配-3.5%・標高23m、コンソール警告/エラー0。起伏OFFで開始するとプロファイルは平坦（y幅0）、勾配+0.0%、標高0m、DEMリクエストなし。テスト後localStorage復元。
 - ブラウザ（dev 5173・05_4開始直後の下り・勾配-2.4%）: terrain ONで`.rider svg`の上下補正transformが空、MarkerはMapLibreの地形投影位置、スクリーンショットでライダー矢印がルート線/路面に接地して見えることを確認（警告/エラー0、テスト後localStorage復元）。

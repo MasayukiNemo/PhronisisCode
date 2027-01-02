@@ -58,7 +58,7 @@ export interface GraphEdge {
   restricted: boolean;
 }
 
-export type BranchDirection = 'auto' | 'left' | 'right';
+export type BranchDirection = 'auto' | 'left' | 'straight' | 'right';
 export type TurnDirection = 'left' | 'straight' | 'right';
 
 export interface BranchCandidate {
@@ -72,6 +72,7 @@ export interface BranchOptions {
   candidates: BranchCandidate[];
   auto: BranchCandidate;
   left?: BranchCandidate;
+  straight?: BranchCandidate;
   right?: BranchCandidate;
 }
 
@@ -641,8 +642,9 @@ export class MainRoadGraph {
           if (gradeSeparated) {
             // Only a shared endpoint (bridge approach etc.) may join across layers;
             // a crossing in the middle of two ways must stay grade-separated.
-            const sharedEndpoint =
-              isEndpoint && n.endpoint && dist <= FREE_RIDE.exactSnapM * 2;
+            // Tile geometry can offset a bridge endpoint from its approach by up to ~2.5m,
+            // so use the normal vertex snap tolerance rather than the exact-only threshold.
+            const sharedEndpoint = isEndpoint && n.endpoint && dist <= FREE_RIDE.nodeSnapM;
             if (!sharedEndpoint) continue;
           }
           if (dist < bestDist) {
@@ -893,11 +895,12 @@ export class MainRoadGraph {
     if (candidates.length === 0) return null;
     const auto = candidates[0];
     const left = candidates.find((c) => c.direction === 'left');
+    const straight = candidates.find((c) => c.direction === 'straight');
     const right = candidates.find((c) => c.direction === 'right');
-    return { candidates, auto, left, right };
+    return { candidates, auto, left, straight, right };
   }
 
-  /** Pick a normal forward edge according to auto or an explicit left/right preference. */
+  /** Pick a normal forward edge according to auto or an explicit left/straight/right preference. */
   chooseForward(
     nodeId: number,
     prevNodeId: number | null,
@@ -908,6 +911,9 @@ export class MainRoadGraph {
     if (candidates.length === 0) return null;
     if (preference === 'left') {
       return candidates.find((c) => c.direction === 'left')?.edge ?? null;
+    }
+    if (preference === 'straight') {
+      return candidates.find((c) => c.direction === 'straight')?.edge ?? null;
     }
     if (preference === 'right') {
       return candidates.find((c) => c.direction === 'right')?.edge ?? null;
@@ -1130,6 +1136,7 @@ export class FreeRider {
       const candidates = this.graph.forwardCandidates(current, prevNode, incomingBearing);
       let edge: GraphEdge | null = null;
       if (preference === 'left') edge = candidates.find((c) => c.direction === 'left')?.edge ?? null;
+      else if (preference === 'straight') edge = candidates.find((c) => c.direction === 'straight')?.edge ?? null;
       else if (preference === 'right') edge = candidates.find((c) => c.direction === 'right')?.edge ?? null;
       if (!edge) edge = candidates[0]?.edge ?? null;
       let uturn = false;
@@ -1211,6 +1218,9 @@ export class FreeRider {
     if (direction === 'left' && !info.left) {
       return { ok: false, changed: false, reason: 'no-route' };
     }
+    if (direction === 'straight' && !info.straight) {
+      return { ok: false, changed: false, reason: 'no-route' };
+    }
     if (direction === 'right' && !info.right) {
       return { ok: false, changed: false, reason: 'no-route' };
     }
@@ -1287,24 +1297,27 @@ export function freeHintText(input: FreeHintInput): string {
         ? 'まもなく'
         : `あと${Math.max(10, Math.round(branch.distanceM / 10) * 10)}m`;
     if (branch.preference === 'left') return `${dist} 左へ（選択中）｜↓ / X でおまかせ`;
+    if (branch.preference === 'straight') return `${dist} 直進（選択中）｜↓ / X でおまかせ`;
     if (branch.preference === 'right') return `${dist} 右へ（選択中）｜↓ / X でおまかせ`;
     const opts: string[] = [];
     if (branch.left) opts.push('← 左');
+    if (branch.straight) opts.push('↑ 直進');
     if (branch.right) opts.push('→ 右');
     const optText = opts.length > 0 ? `｜${opts.join(' / ')}` : '';
     return `${dist} 分岐: おまかせ（${freeBranchAutoLabel(branch)}）${optText}`;
   }
   if (branch && branch.preference !== 'auto') {
-    const label = branch.preference === 'left' ? '左' : '右';
+    const label =
+      branch.preference === 'left' ? '左' : branch.preference === 'right' ? '右' : '直進';
     return `次の分岐は${label}を選択中（あと${Math.max(10, Math.round(branch.distanceM / 10) * 10)}m）`;
   }
   if (input.waitVisible && input.waitHint) return input.waitHint;
   if (input.sensorConnected) {
-    return `フリー走行｜← → 分岐｜${input.hasStandardPad ? 'Start 一時停止' : 'Space 一時停止'}`;
+    return `フリー走行｜← → 分岐｜↑ 直進｜${input.hasStandardPad ? 'Start 一時停止' : 'Space 一時停止'}`;
   }
   if (!input.cruiseEnabled) {
     if (input.hasStandardPad) {
-      return '↑ / A でペダル｜← → 分岐｜X おまかせ｜Y オートクルーズ｜B ブレーキ｜Start 一時停止';
+      return '↑ / A でペダル｜← → 分岐｜十字上 直進｜X おまかせ｜Y オートクルーズ｜B ブレーキ｜Start 一時停止';
     }
     if (input.hasPad) {
       return '↑ でペダル｜← → 分岐｜C オートクルーズ｜Space 一時停止（パッドはキーボードで操作）';
@@ -1312,7 +1325,7 @@ export function freeHintText(input: FreeHintInput): string {
     return '↑ でペダル｜← → 分岐｜C オートクルーズ｜B ブレーキ｜Space 一時停止';
   }
   if (input.hasStandardPad) {
-    return 'オートクルーズ中｜← → 分岐｜Y 切替｜B ブレーキ｜Start 一時停止';
+    return 'オートクルーズ中｜← → 分岐｜十字上 直進｜Y 切替｜B ブレーキ｜Start 一時停止';
   }
   if (input.hasPad) {
     return 'オートクルーズ中｜← → 分岐｜C 切替｜Space 一時停止（パッドはキーボードで操作）';
@@ -1323,6 +1336,7 @@ export function freeHintText(input: FreeHintInput): string {
 export interface PadControlMemory {
   leftLatched: boolean;
   rightLatched: boolean;
+  straightLatched: boolean;
   autoHeld: boolean;
   cruiseHeld: boolean;
   pauseHeld: boolean;
@@ -1332,6 +1346,7 @@ export function createPadControlMemory(): PadControlMemory {
   return {
     leftLatched: false,
     rightLatched: false,
+    straightLatched: false,
     autoHeld: false,
     cruiseHeld: false,
     pauseHeld: false,
@@ -1340,6 +1355,7 @@ export function createPadControlMemory(): PadControlMemory {
 
 export interface FreePadReading {
   left: boolean;
+  straight: boolean;
   right: boolean;
   auto: boolean;
   cruiseToggle: boolean;
@@ -1367,11 +1383,13 @@ export function readFreePad(
   if (!standard) {
     memory.leftLatched = false;
     memory.rightLatched = false;
+    memory.straightLatched = false;
     memory.autoHeld = false;
     memory.cruiseHeld = false;
     memory.pauseHeld = false;
     return {
       left: false,
+      straight: false,
       right: false,
       auto: false,
       cruiseToggle: false,
@@ -1383,15 +1401,25 @@ export function readFreePad(
   }
   const pressed = (i: number): boolean => Boolean(standard.buttons[i]?.pressed);
   const axis = standard.axes[0] ?? 0;
+  const axisY = standard.axes[1] ?? 0;
   const leftHeld = axis <= -0.6 || pressed(14);
   const rightHeld = axis >= 0.6 || pressed(15);
+  // On diagonal stick input, left/right wins over up so steering is never read as straight.
+  const straightHeld = !leftHeld && !rightHeld && (axisY <= -0.6 || pressed(12));
   let left = false;
+  let straight = false;
   let right = false;
   if (leftHeld && !memory.leftLatched) {
     left = true;
     memory.leftLatched = true;
   } else if (axis > -0.25 && !pressed(14)) {
     memory.leftLatched = false;
+  }
+  if (straightHeld && !memory.straightLatched) {
+    straight = true;
+    memory.straightLatched = true;
+  } else if (axisY > -0.25 && !pressed(12)) {
+    memory.straightLatched = false;
   }
   if (rightHeld && !memory.rightLatched) {
     right = true;
@@ -1410,6 +1438,7 @@ export function readFreePad(
   memory.pauseHeld = pausePressed;
   return {
     left,
+    straight,
     right,
     auto,
     cruiseToggle,
